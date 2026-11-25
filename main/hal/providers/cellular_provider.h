@@ -51,6 +51,11 @@ struct CellularStatus {
   CellularSimState sim_state = CellularSimState::kUnknown;
   // 当前 EPS 网络注册状态。
   CellularRegistrationState registration = CellularRegistrationState::kUnknown;
+  CellularRegistrationState registration_outcome =
+      CellularRegistrationState::kUnknown;
+  int64_t search_started_us = 0;
+  int64_t registration_finished_us = 0;
+  unsigned extra_search_requests = 0;
   // AT+CSQ 原始信号质量，99 表示未知。
   int signal_quality = 99;
   // AT+CSQ 不提供有效值时为 false；不要把 99 显示成 0 dBm。

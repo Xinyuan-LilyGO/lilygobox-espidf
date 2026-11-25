@@ -12,9 +12,11 @@
 
 #include "base/logger.h"
 #include "base/task.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hal/device/common/device_utils.h"
+#include "hal/device/t_display_p4_air/cellular_registration.h"
 #include "hal/device/t_display_p4_air/device.h"
 
 namespace lilygo_box::hal {
@@ -27,6 +29,42 @@ constexpr uint32_t kCellularStatusPollMs = 2000;
 constexpr uint32_t kCellularNetworkTimePollMs = 10000;
 constexpr uint32_t kCellularSimStartupDelayMs = 3000;
 constexpr uint32_t kCellularTaskStopTimeoutMs = 20000;
+constexpr uint32_t kCellularNotificationPollMs = 100;
+using CellularCommandResult = cpp_bus_driver::Nrf9151::CommandResult;
+
+void DrainCellularNotifications(cpp_bus_driver::UartBusBase& uart,
+    cellular_registration::Monitor& monitor) {
+  std::array<char, 256> buffer;
+  size_t remaining = std::min<size_t>(uart.GetRxBufferLength(), 4096);
+  while (remaining > 0) {
+    const auto requested = std::min(remaining, buffer.size());
+    const int32_t length = uart.Read(buffer.data(), requested);
+    if (length <= 0 || static_cast<size_t>(length) > requested) {
+      break;
+    }
+    monitor.Observe(std::string_view(buffer.data(), length),
+        esp_timer_get_time());
+    remaining -= length;
+  }
+}
+
+CellularCommandResult SendObservedCellularCommand(
+    cpp_bus_driver::Nrf9151& modem, cpp_bus_driver::UartBusBase& uart,
+    cellular_registration::Monitor* monitor, const char* command,
+    std::string* response, uint32_t timeout_ms, bool* query_seen = nullptr) {
+  const auto result = modem.SendCommand(command, response, timeout_ms);
+  if (monitor != nullptr) {
+    const bool registration_query = result == CellularCommandResult::kOk &&
+                                    std::strcmp(command, "AT+CEREG?") == 0;
+    const bool seen = monitor->Observe(
+        *response, esp_timer_get_time(), registration_query);
+    if (query_seen != nullptr) {
+      *query_seen = seen;
+    }
+    DrainCellularNotifications(uart, *monitor);
+  }
+  return result;
+}
 
 /**
  * @brief 删除字符串首尾的 ASCII 空白字符
@@ -159,28 +197,6 @@ const char* CellularSimStateLogText(CellularSimState state) {
 }
 
 /**
- * @brief 将 CEREG 数值转换为应用层注册状态
- * @param registration CEREG 注册数值
- * @return 应用层注册状态
- */
-CellularRegistrationState ToCellularRegistrationState(int registration) {
-  switch (registration) {
-    case 0:
-      return CellularRegistrationState::kNotRegistered;
-    case 1:
-      return CellularRegistrationState::kRegisteredHome;
-    case 2:
-      return CellularRegistrationState::kSearching;
-    case 3:
-      return CellularRegistrationState::kDenied;
-    case 5:
-      return CellularRegistrationState::kRegisteredRoaming;
-    default:
-      return CellularRegistrationState::kUnknown;
-  }
-}
-
-/**
  * @brief 判断蜂窝网络是否已经完成注册
  * @param state 当前网络注册状态
  * @return 已注册到本地或漫游网络时返回 true
@@ -188,32 +204,6 @@ CellularRegistrationState ToCellularRegistrationState(int registration) {
 bool IsCellularRegistered(CellularRegistrationState state) {
   return state == CellularRegistrationState::kRegisteredHome ||
          state == CellularRegistrationState::kRegisteredRoaming;
-}
-
-/**
- * @brief 解析 +CEREG 响应中的网络注册状态
- * @param response AT+CEREG? 完整响应
- * @param state 注册状态输出地址
- * @return 解析成功返回 true
- */
-bool ParseCellularRegistration(
-    const std::string& response, CellularRegistrationState* state) {
-  std::string value;
-  if (state == nullptr ||
-      !ExtractAtPrefixedValue(response, "+CEREG:", &value)) {
-    return false;
-  }
-  int reporting_mode = 0;
-  int registration = 0;
-  const int parsed =
-      std::sscanf(value.c_str(), "%d,%d", &reporting_mode, &registration);
-  if (parsed == 1) {
-    registration = reporting_mode;
-  } else if (parsed != 2) {
-    return false;
-  }
-  *state = ToCellularRegistrationState(registration);
-  return true;
 }
 
 /**
@@ -512,14 +502,16 @@ bool TDisplayP4AirDevice::SendCellularCommand(const char* command,
   if (xSemaphoreTake(nrf9151_mutex_, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
     return false;
   }
-  if (!driver_.IsNrf9151Ready() || driver_.chip().nrf9151 == nullptr) {
+  if (!driver_.IsNrf9151Ready() || driver_.chip().nrf9151 == nullptr ||
+      driver_.bus().nrf9151_uart_bus == nullptr) {
     xSemaphoreGive(nrf9151_mutex_);
     return false;
   }
 
   std::string command_response;
-  const auto result = driver_.chip().nrf9151->SendCommand(
-      command, &command_response, timeout_ms);
+  const auto result = SendObservedCellularCommand(*driver_.chip().nrf9151,
+      *driver_.bus().nrf9151_uart_bus, cellular_.monitor, command,
+      &command_response, timeout_ms);
   std::snprintf(response, response_size, "%s", command_response.c_str());
   xSemaphoreGive(nrf9151_mutex_);
   return result == cpp_bus_driver::Nrf9151::CommandResult::kOk;
@@ -538,6 +530,7 @@ void TDisplayP4AirDevice::RunCellularTask() {
   snapshot.hardware_ready = driver_.chip().nrf9151 != nullptr &&
                             driver_.bus().nrf9151_uart_bus != nullptr;
   snapshot.enabled = true;
+  cellular_registration::Monitor monitor(snapshot);
 
   const auto publish_status = [this, &snapshot]() {
     if (xSemaphoreTake(cellular_.status_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
@@ -545,12 +538,13 @@ void TDisplayP4AirDevice::RunCellularTask() {
       xSemaphoreGive(cellular_.status_mutex);
     }
   };
-  using CellularCommandResult = cpp_bus_driver::Nrf9151::CommandResult;
   CellularCommandResult last_command_result = CellularCommandResult::kOk;
   const auto send_command = [this, &snapshot, &last_command_result](
-                                const char* command, std::string* response) {
-    last_command_result = driver_.chip().nrf9151->SendCommand(
-        command, response, kCellularCommandTimeoutMs);
+                                const char* command, std::string* response,
+                                bool* query_seen = nullptr) {
+    last_command_result = SendObservedCellularCommand(*driver_.chip().nrf9151,
+        *driver_.bus().nrf9151_uart_bus, cellular_.monitor, command, response,
+        kCellularCommandTimeoutMs, query_seen);
     snapshot.last_error = static_cast<int>(last_command_result);
     return last_command_result == CellularCommandResult::kOk;
   };
@@ -565,6 +559,18 @@ void TDisplayP4AirDevice::RunCellularTask() {
         command,
         cpp_bus_driver::Nrf9151::CommandResultToString(last_command_result),
         compact_response.empty() ? "-" : compact_response.c_str());
+  };
+  const auto wait_with_notifications = [&](uint32_t duration_ms) {
+    for (uint32_t elapsed_ms = 0;
+        elapsed_ms < duration_ms && !cellular_.stop_requested.load();
+        elapsed_ms += kCellularNotificationPollMs) {
+      if (xSemaphoreTake(nrf9151_mutex_, 0) == pdTRUE) {
+        DrainCellularNotifications(*driver_.bus().nrf9151_uart_bus, monitor);
+        publish_status();
+        xSemaphoreGive(nrf9151_mutex_);
+      }
+      vTaskDelay(pdMS_TO_TICKS(kCellularNotificationPollMs));
+    }
   };
 
   const bool modem_locked =
@@ -608,21 +614,6 @@ void TDisplayP4AirDevice::RunCellularTask() {
       }
       initialized = mode_selected;
     }
-    if (initialized && !cellular_.stop_requested.load()) {
-      response.clear();
-      initialized = send_command("AT+CFUN=1", &response);
-      if (!initialized) {
-        log_command_error(
-            "failed to activate the modem", "AT+CFUN=1", response);
-      }
-    }
-    if (initialized && !cellular_.stop_requested.load()) {
-      response.clear();
-      if (!send_command("AT+CMEE=1", &response)) {
-        log_command_error(
-            "failed to enable numeric modem errors", "AT+CMEE=1", response);
-      }
-    }
   }
 
   if (initialized && !cellular_.stop_requested.load()) {
@@ -651,8 +642,41 @@ void TDisplayP4AirDevice::RunCellularTask() {
       LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
           "Cellular test failed to query modem firmware version\n");
     }
+    if (!cellular_.stop_requested.load()) {
+      if (!send_command("AT+CMEE=1", &response)) {
+        log_command_error("failed to enable numeric modem errors", "AT+CMEE=1",
+            response);
+      }
+      cellular_.monitor = &monitor;
+      if (!send_command("AT+CEREG=1", &response)) {
+        log_command_error("failed to enable registration notifications",
+            "AT+CEREG=1", response);
+      }
+      if (!cellular_.stop_requested.load()) {
+        if (!send_command("AT%MDMEV=2", &response) &&
+            !cellular_.stop_requested.load() &&
+            !send_command("AT%MDMEV=1", &response)) {
+          log_command_error("failed to enable modem events", "AT%MDMEV=1",
+              response);
+        }
+      }
+      if (!cellular_.stop_requested.load()) {
+        snapshot.search_started_us = esp_timer_get_time();
+        publish_status();
+        initialized = send_command("AT+CFUN=1", &response);
+        if (!initialized) {
+          log_command_error("failed to activate LTE", "AT+CFUN=1", response);
+        }
+      }
+    }
   }
   if (modem_locked) {
+    if (!initialized) {
+      cellular_.monitor = nullptr;
+    } else {
+      snapshot.last_error = 0;
+      publish_status();
+    }
     xSemaphoreGive(nrf9151_mutex_);
   }
 
@@ -678,15 +702,8 @@ void TDisplayP4AirDevice::RunCellularTask() {
     cellular_.task_active.store(false);
     return;
   }
-  snapshot.last_error = 0;
-  publish_status();
-
   // CFUN=1 后 UICC 仍在异步启动，过早查询 CPIN 会短暂返回 ERROR。
-  for (uint32_t elapsed_ms = 0; elapsed_ms < kCellularSimStartupDelayMs &&
-                                !cellular_.stop_requested.load();
-      elapsed_ms += 100) {
-    vTaskDelay(pdMS_TO_TICKS(100));
-  }
+  wait_with_notifications(kCellularSimStartupDelayMs);
 
   uint32_t network_time_poll_elapsed_ms = kCellularNetworkTimePollMs;
   bool sim_error_reported = false;
@@ -732,7 +749,6 @@ void TDisplayP4AirDevice::RunCellularTask() {
       snapshot.access_technology = -1;
       if (!sim_ready) {
         snapshot.imsi[0] = '\0';
-        snapshot.registration = CellularRegistrationState::kUnknown;
         snapshot.signal_quality = 99;
         snapshot.rssi_dbm = 0;
         snapshot.operator_name[0] = '\0';
@@ -761,15 +777,14 @@ void TDisplayP4AirDevice::RunCellularTask() {
         }
         snapshot.last_error = previous_error;
       }
+      bool registration_status_valid = false;
+      int64_t registration_query_started_us = 0;
       if (sim_ready && !cellular_.stop_requested.load()) {
         response.clear();
-        CellularRegistrationState registration =
-            CellularRegistrationState::kUnknown;
+        DrainCellularNotifications(*driver_.bus().nrf9151_uart_bus, monitor);
+        registration_query_started_us = esp_timer_get_time();
         const bool registration_command_ok =
-            send_command("AT+CEREG?", &response);
-        const bool registration_status_valid =
-            registration_command_ok &&
-            ParseCellularRegistration(response, &registration);
+            send_command("AT+CEREG?", &response, &registration_status_valid);
         if (!registration_status_valid && !registration_error_reported) {
           log_command_error(
               registration_command_ok
@@ -778,13 +793,18 @@ void TDisplayP4AirDevice::RunCellularTask() {
               "AT+CEREG?", response);
         }
         registration_error_reported = !registration_status_valid;
-        if (registration_status_valid &&
-            registration == CellularRegistrationState::kDenied &&
-            snapshot.registration != CellularRegistrationState::kDenied) {
-          LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
-              "Cellular network registration denied\n");
+      }
+      if (registration_status_valid && !cellular_.stop_requested.load()) {
+        DrainCellularNotifications(*driver_.bus().nrf9151_uart_bus, monitor);
+        if (!cellular_.stop_requested.load() &&
+            monitor.TakeExtraSearchRequest(registration_query_started_us)) {
+          const int previous_error = snapshot.last_error;
+          if (!send_command("AT%PERIODICSEARCHCONF=3", &response)) {
+            log_command_error("failed to request an extra network search",
+                "AT%PERIODICSEARCHCONF=3", response);
+          }
+          snapshot.last_error = previous_error;
         }
-        snapshot.registration = registration;
       }
       if (sim_ready && IsCellularRegistered(snapshot.registration) &&
           !cellular_.stop_requested.load()) {
@@ -873,20 +893,17 @@ void TDisplayP4AirDevice::RunCellularTask() {
         }
         network_time_poll_elapsed_ms = 0;
       }
-      xSemaphoreGive(nrf9151_mutex_);
       publish_status();
+      xSemaphoreGive(nrf9151_mutex_);
     }
 
-    for (uint32_t elapsed_ms = 0;
-        elapsed_ms < kCellularStatusPollMs && !cellular_.stop_requested.load();
-        elapsed_ms += 100) {
-      vTaskDelay(pdMS_TO_TICKS(100));
-    }
+    wait_with_notifications(kCellularStatusPollMs);
     network_time_poll_elapsed_ms = std::min(kCellularNetworkTimePollMs,
         network_time_poll_elapsed_ms + kCellularStatusPollMs);
   }
 
   if (xSemaphoreTake(nrf9151_mutex_, portMAX_DELAY) == pdTRUE) {
+    cellular_.monitor = nullptr;
     if (driver_.IsNrf9151Ready() && driver_.chip().nrf9151 != nullptr) {
       std::string response;
       send_command("AT+CFUN=0", &response);

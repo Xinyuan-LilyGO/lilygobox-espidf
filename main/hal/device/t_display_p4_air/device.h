@@ -28,6 +28,10 @@
 
 namespace lilygo_box::hal {
 
+namespace cellular_registration {
+class Monitor;
+}
+
 using TDisplayP4AirBoardDriver = lilygo_device_driver::TDisplayP4AirDriver;
 
 class TDisplayP4AirDevice final : public ScreenProvider,
@@ -1511,6 +1515,7 @@ class TDisplayP4AirDevice final : public ScreenProvider,
     std::atomic<bool> stop_requested{false};
     // 供应用层非阻塞读取的蜂窝状态快照。
     CellularStatus status;
+    cellular_registration::Monitor* monitor = nullptr;
   };
 
   /**

@@ -2296,7 +2296,20 @@ const char* CellularTestStageText(const hal::CellularStatus& status) {
   if (status.registration != hal::CellularRegistrationState::kRegisteredHome &&
       status.registration !=
           hal::CellularRegistrationState::kRegisteredRoaming) {
-    return "registering network";
+    if (status.registration == hal::CellularRegistrationState::kDenied ||
+        status.registration_outcome == hal::CellularRegistrationState::kDenied) {
+      return "registration denied";
+    }
+    if (status.registration == hal::CellularRegistrationState::kSearching) {
+      return "searching for network";
+    }
+    if (status.registration_outcome != hal::CellularRegistrationState::kUnknown) {
+      return "registration lost";
+    }
+    if (status.registration == hal::CellularRegistrationState::kNotRegistered) {
+      return "waiting for next network search";
+    }
+    return "waiting for registration";
   }
   return status.network_time_ready ? "complete" : "reading network time";
 }
@@ -2424,6 +2437,26 @@ void RefreshPeripheralTestData(
     const bool status_valid =
         state->cellular != nullptr &&
         state->cellular->ReadCellularStatus(&cellular_status);
+    const int64_t now_us = esp_timer_get_time();
+    const bool registration_finished =
+        cellular_status.registration_finished_us > 0;
+    char registration_time[32] = "-";
+    if (cellular_status.search_started_us > 0 &&
+        (cellular_status.enabled || registration_finished)) {
+      const int64_t end_us = registration_finished
+                                 ? cellular_status.registration_finished_us
+                                 : now_us;
+      const int64_t elapsed_seconds =
+          (end_us - cellular_status.search_started_us + 999'999) / 1'000'000;
+      std::snprintf(registration_time, sizeof(registration_time), "%lld s",
+          static_cast<long long>(elapsed_seconds));
+    }
+    const char* registration_time_label = !registration_finished
+        ? "registering time"
+        : cellular_status.registration_outcome ==
+                  hal::CellularRegistrationState::kDenied
+            ? "registration denied time"
+            : "registered time";
     const char* imsi =
         cellular_status.imsi[0] == '\0' ? "-" : cellular_status.imsi;
     char rsrp_text[24] = {};
@@ -2493,6 +2526,9 @@ void RefreshPeripheralTestData(
         "     SIM: %s\n"
         "     IMSI: %s\n"
         "     registration: %s\n"
+        "     first result: %s\n"
+        "     %s: %s\n"
+        "     extra search requests: %u\n"
         "     operator: %s\n"
         "     PLMN: %s\n\n"
         "radio:\n"
@@ -2518,6 +2554,12 @@ void RefreshPeripheralTestData(
         CellularSimStateText(cellular_status.sim_state),
         imsi,
         CellularRegistrationText(cellular_status.registration),
+        cellular_status.registration_outcome ==
+                hal::CellularRegistrationState::kUnknown
+            ? "-"
+            : CellularRegistrationText(cellular_status.registration_outcome),
+        registration_time_label, registration_time,
+        cellular_status.extra_search_requests,
         cellular_status.operator_name[0] == '\0'
             ? "-"
             : cellular_status.operator_name,
