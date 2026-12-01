@@ -70,7 +70,7 @@ std::atomic<TDisplayP4AirDevice*>& WifiTimeSyncOwner() {
  */
 bool SetWifiCoprocessorPowerEnabled(
     TDisplayP4AirBoardDriver& driver, bool enabled) {
-  return driver.SetEsp32c5PowerEnabled(enabled);
+  return driver.SetEsp32c5ResetLevel(enabled);
 }
 
 }  // namespace

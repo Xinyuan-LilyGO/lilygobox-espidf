@@ -70,9 +70,9 @@ constexpr UBaseType_t kRtcSyncTaskPriority = 3;
 bool SetWifiCoprocessorPowerEnabled(
     lilygo_device_driver::TDisplayP4Driver& driver, bool enabled) {
 #if defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2)
-  return driver.SetEsp32c5PowerEnabled(enabled);
+  return driver.SetEsp32c5ResetLevel(enabled);
 #else
-  return driver.SetEsp32c6PowerEnabled(enabled);
+  return driver.SetEsp32c6ResetLevel(enabled);
 #endif
 }
 

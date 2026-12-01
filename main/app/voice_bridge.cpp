@@ -6,9 +6,12 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <vector>
 
 #include "base/logger.h"
 #include "base/task.h"
+#include "esp_afe_config.h"
+#include "esp_afe_sr_models.h"
 #include "freertos/task.h"
 
 namespace lilygo_box::app {
@@ -20,8 +23,22 @@ constexpr uint8_t kVoiceBitsPerSample = 16;
 constexpr size_t kFrameSamples = 320;  // 20 ms @ 16 kHz
 constexpr size_t kFrameBytes = kFrameSamples * sizeof(int16_t);
 constexpr size_t kDownlinkBufferBytes = 16 * 1024;
-constexpr uint32_t kVoiceTaskStackBytes = 6 * 1024;
+constexpr size_t kRefBufferBytes = 4 * 1024;
+constexpr size_t kMaxRefBufferedBytes = kFrameBytes * 5;  // ~100 ms cap
+constexpr uint32_t kVoiceTaskStackBytes = 12 * 1024;
 constexpr UBaseType_t kVoiceTaskPriority = 5;
+
+void SendUplinkPcmFrame(httpd_handle_t server, int fd, const int16_t* samples,
+                        size_t sample_count) {
+  if (server == nullptr || fd < 0 || samples == nullptr || sample_count == 0) {
+    return;
+  }
+  httpd_ws_frame_t frame = {};
+  frame.type = HTTPD_WS_TYPE_BINARY;
+  frame.payload = reinterpret_cast<uint8_t*>(const_cast<int16_t*>(samples));
+  frame.len = sample_count * sizeof(int16_t);
+  httpd_ws_send_frame_async(server, fd, &frame);
+}
 
 }  // namespace
 
@@ -91,13 +108,20 @@ const char* VoiceBridge::StartSession(const char* agent_name,
     } else {
       xStreamBufferReset(downlink_stream_);
     }
+    if (ref_stream_ == nullptr) {
+      ref_stream_ = xStreamBufferCreate(kRefBufferBytes, 1);
+    } else {
+      xStreamBufferReset(ref_stream_);
+    }
     if (downlink_stream_ == nullptr) {
       manager->ReleaseAiVoice();
       return "busy_hardware";
     }
+    const bool afe_ready = InitAfe();
     running_.store(true);
     uplink_done_.store(false);
     downlink_done_.store(false);
+    afe_fetch_done_.store(!afe_ready);
     snapshot_.active = true;
     snapshot_.state = (initial_state != nullptr && initial_state[0] != '\0')
                           ? initial_state
@@ -106,15 +130,25 @@ const char* VoiceBridge::StartSession(const char* agent_name,
     ++snapshot_.revision;
   }
 
-  if (tasks::CreateInternal(UplinkTaskEntry, "ai_uplink", kVoiceTaskStackBytes,
-                            this, kVoiceTaskPriority, nullptr) != pdPASS) {
+  if (afe_data_ != nullptr &&
+      tasks::CreateDetached(AfeFetchTaskEntry, "ai_afe_fetch",
+                            kVoiceTaskStackBytes, this, kVoiceTaskPriority,
+                            tasks::StackRegion::kPsram) != pdPASS) {
+    LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
+        "Failed to create ai_afe_fetch task, falling back to raw mic\n");
+    afe_fetch_done_.store(true);
+    DestroyAfe();
+  }
+  if (tasks::CreateDetached(UplinkTaskEntry, "ai_uplink", kVoiceTaskStackBytes,
+                            this, kVoiceTaskPriority,
+                            tasks::StackRegion::kPsram) != pdPASS) {
     uplink_done_.store(true);
     StopSession();
     return "busy_hardware";
   }
-  if (tasks::CreateInternal(DownlinkTaskEntry, "ai_downlink",
+  if (tasks::CreateDetached(DownlinkTaskEntry, "ai_downlink",
                             kVoiceTaskStackBytes, this, kVoiceTaskPriority,
-                            nullptr) != pdPASS) {
+                            tasks::StackRegion::kPsram) != pdPASS) {
     downlink_done_.store(true);
     StopSession();
     return "busy_hardware";
@@ -132,7 +166,8 @@ void VoiceBridge::StopSession() {
     ++snapshot_.revision;
     manager = session_manager_;
   }
-  for (int i = 0; i < 40 && (!uplink_done_.load() || !downlink_done_.load());
+  for (int i = 0; i < 200 && (!uplink_done_.load() || !downlink_done_.load() ||
+                                !afe_fetch_done_.load());
        ++i) {
     vTaskDelay(pdMS_TO_TICKS(10));
   }
@@ -141,6 +176,12 @@ void VoiceBridge::StopSession() {
     if (downlink_stream_ != nullptr) {
       xStreamBufferReset(downlink_stream_);
     }
+    if (ref_stream_ != nullptr) {
+      xStreamBufferReset(ref_stream_);
+    }
+  }
+  if (uplink_done_.load() && afe_fetch_done_.load()) {
+    DestroyAfe();
   }
   if (manager != nullptr) {
     manager->ReleaseAiVoice();
@@ -235,15 +276,121 @@ VoiceBridgeSnapshot VoiceBridge::ReadSnapshot() const {
 
 void VoiceBridge::UplinkTaskEntry(void* context) {
   static_cast<VoiceBridge*>(context)->RunUplinkLoop();
-  vTaskDelete(nullptr);
 }
 
 void VoiceBridge::DownlinkTaskEntry(void* context) {
   static_cast<VoiceBridge*>(context)->RunDownlinkLoop();
-  vTaskDelete(nullptr);
+}
+
+void VoiceBridge::AfeFetchTaskEntry(void* context) {
+  static_cast<VoiceBridge*>(context)->RunAfeFetchLoop();
+}
+
+bool VoiceBridge::InitAfe() {
+  if (afe_data_ != nullptr) {
+    return true;
+  }
+  afe_config_t* config =
+      afe_config_init("MR", nullptr, AFE_TYPE_VC, AFE_MODE_LOW_COST);
+  if (config == nullptr) {
+    LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
+        "afe_config_init failed, falling back to raw mic\n");
+    return false;
+  }
+  config->aec_init = true;
+  config->aec_mode = AEC_MODE_FD_LOW_COST;
+  config->aec_nlp_level = AEC_NLP_LEVEL_NORMAL;
+  config->ns_init = true;
+  config->vad_init = false;
+  config->wakenet_init = false;
+  config->se_init = false;
+  config->agc_init = false;
+  config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
+  config->afe_perferred_core = 1;
+  config->afe_perferred_priority = kVoiceTaskPriority;
+
+  const esp_afe_sr_iface_t* handle = esp_afe_handle_from_config(config);
+  esp_afe_sr_data_t* data =
+      handle != nullptr ? handle->create_from_config(config) : nullptr;
+  afe_config_free(config);
+  if (handle == nullptr || data == nullptr) {
+    LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
+        "ESP-SR AFE init failed, falling back to raw mic\n");
+    return false;
+  }
+  afe_handle_ = handle;
+  afe_data_ = data;
+  LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
+      "ESP-SR AFE initialized: feed_chunk=%d, channels=%d\n",
+      handle->get_feed_chunksize(data), handle->get_feed_channel_num(data));
+  return true;
+}
+
+void VoiceBridge::DestroyAfe() {
+  const esp_afe_sr_iface_t* handle = nullptr;
+  esp_afe_sr_data_t* data = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    handle = afe_handle_;
+    data = afe_data_;
+    afe_handle_ = nullptr;
+    afe_data_ = nullptr;
+  }
+  if (handle != nullptr && data != nullptr) {
+    handle->destroy(data);
+  }
 }
 
 void VoiceBridge::RunUplinkLoop() {
+  const esp_afe_sr_iface_t* afe_handle = nullptr;
+  esp_afe_sr_data_t* afe_data = nullptr;
+  StreamBufferHandle_t ref_stream = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    afe_handle = afe_handle_;
+    afe_data = afe_data_;
+    ref_stream = ref_stream_;
+  }
+
+  if (afe_handle != nullptr && afe_data != nullptr) {
+    const int chunk_samples = afe_handle->get_feed_chunksize(afe_data);
+    const int channels = afe_handle->get_feed_channel_num(afe_data);
+    if (chunk_samples > 0 && channels > 0) {
+      std::vector<int16_t> mic_buf(static_cast<size_t>(chunk_samples));
+      std::vector<int16_t> ref_buf(static_cast<size_t>(chunk_samples));
+      std::vector<int16_t> feed_buf(
+          static_cast<size_t>(chunk_samples) * static_cast<size_t>(channels));
+      while (running_.load()) {
+        hal::AudioProvider* audio = nullptr;
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          audio = audio_;
+        }
+        if (audio == nullptr) break;
+        const size_t read_samples =
+            audio->ReadMicPcm(mic_buf.data(), mic_buf.size());
+        if (read_samples < mic_buf.size()) {
+          vTaskDelay(pdMS_TO_TICKS(10));
+          continue;
+        }
+        std::fill(ref_buf.begin(), ref_buf.end(), 0);
+        if (ref_stream != nullptr) {
+          xStreamBufferReceive(ref_stream, ref_buf.data(),
+              ref_buf.size() * sizeof(int16_t), 0);
+        }
+        for (int i = 0; i < chunk_samples; ++i) {
+          feed_buf[static_cast<size_t>(i) * channels] = mic_buf[i];
+          if (channels > 1) {
+            feed_buf[static_cast<size_t>(i) * channels + 1] = ref_buf[i];
+          }
+        }
+        afe_handle->feed(afe_data, feed_buf.data());
+      }
+      uplink_done_.store(true);
+      return;
+    }
+  }
+
   std::array<int16_t, kFrameSamples> pcm{};
   while (running_.load()) {
     hal::AudioProvider* audio = nullptr;
@@ -257,12 +404,8 @@ void VoiceBridge::RunUplinkLoop() {
     }
     if (audio == nullptr) break;
     const size_t read_samples = audio->ReadMicPcm(pcm.data(), pcm.size());
-    if (read_samples > 0 && server != nullptr && fd >= 0) {
-      httpd_ws_frame_t frame = {};
-      frame.type = HTTPD_WS_TYPE_BINARY;
-      frame.payload = reinterpret_cast<uint8_t*>(pcm.data());
-      frame.len = read_samples * sizeof(int16_t);
-      httpd_ws_send_frame_async(server, fd, &frame);
+    if (read_samples > 0) {
+      SendUplinkPcmFrame(server, fd, pcm.data(), read_samples);
     } else {
       vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -270,21 +413,62 @@ void VoiceBridge::RunUplinkLoop() {
   uplink_done_.store(true);
 }
 
+void VoiceBridge::RunAfeFetchLoop() {
+  const esp_afe_sr_iface_t* afe_handle = nullptr;
+  esp_afe_sr_data_t* afe_data = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    afe_handle = afe_handle_;
+    afe_data = afe_data_;
+  }
+  while (running_.load() && afe_handle != nullptr && afe_data != nullptr) {
+    afe_fetch_result_t* res =
+        afe_handle->fetch_with_delay(afe_data, pdMS_TO_TICKS(50));
+    if (res == nullptr || res->ret_value == ESP_FAIL ||
+        res->data == nullptr || res->data_size <= 0) {
+      continue;
+    }
+    httpd_handle_t server = nullptr;
+    int fd = -1;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      server = server_;
+      fd = audio_fd_;
+    }
+    SendUplinkPcmFrame(server, fd, res->data,
+        static_cast<size_t>(res->data_size) / sizeof(int16_t));
+  }
+  afe_fetch_done_.store(true);
+}
+
 void VoiceBridge::RunDownlinkLoop() {
   std::array<int16_t, kFrameSamples> pcm{};
   while (running_.load()) {
     StreamBufferHandle_t stream = nullptr;
+    StreamBufferHandle_t ref_stream = nullptr;
     hal::AudioProvider* audio = nullptr;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       stream = downlink_stream_;
+      ref_stream = ref_stream_;
       audio = audio_;
     }
     if (stream == nullptr || audio == nullptr) break;
     const size_t bytes =
         xStreamBufferReceive(stream, pcm.data(), kFrameBytes, pdMS_TO_TICKS(20));
     if (bytes >= sizeof(int16_t)) {
-      audio->WriteSpeakerPcm(pcm.data(), bytes / sizeof(int16_t));
+      const size_t sample_count = bytes / sizeof(int16_t);
+      if (audio->WriteSpeakerPcm(pcm.data(), sample_count) &&
+          ref_stream != nullptr) {
+        const size_t ref_bytes = sample_count * sizeof(int16_t);
+        const size_t avail = xStreamBufferBytesAvailable(ref_stream);
+        if (avail + ref_bytes > kMaxRefBufferedBytes) {
+          std::array<uint8_t, kFrameBytes> discard{};
+          xStreamBufferReceive(ref_stream, discard.data(),
+              std::min(discard.size(), avail), 0);
+        }
+        xStreamBufferSend(ref_stream, pcm.data(), ref_bytes, 0);
+      }
     }
   }
   downlink_done_.store(true);

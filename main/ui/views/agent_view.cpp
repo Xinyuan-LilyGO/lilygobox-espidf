@@ -328,8 +328,21 @@ void Refresh(AgentViewState* state) {
       lv_color_mix(lv_color_hex(colors.state_layer_strong), lv_color_hex(mic_background), LV_OPA_20),
       LV_STATE_PRESSED);
 
+  std::string_view subtitle_prefix(voice.subtitle);
+  std::string_view reply_prefix(state->last_reply);
+  constexpr std::string_view kEllipsis = "\xE2\x80\xA6";
+  if (subtitle_prefix.ends_with(kEllipsis)) {
+    subtitle_prefix.remove_suffix(kEllipsis.size());
+  }
+  if (reply_prefix.ends_with(kEllipsis)) {
+    reply_prefix.remove_suffix(kEllipsis.size());
+  }
+  const bool same_as_last_reply =
+      !reply_prefix.empty() &&
+      (reply_prefix.starts_with(subtitle_prefix) ||
+          subtitle_prefix.starts_with(reply_prefix));
   const bool live = voice.connected && (thinking || speaking || chat.scope[0] == '\0') &&
-      !voice.subtitle.empty() && !state->last_reply.starts_with(voice.subtitle);
+      !voice.subtitle.empty() && !same_as_last_reply;
   const bool follow = lv_obj_get_scroll_bottom(state->timeline) <= 12;
   SetText(state->live_label, live ? voice.subtitle.c_str() : "");
   Show(state->live_label, live);

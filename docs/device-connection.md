@@ -99,3 +99,13 @@ WLAN 扫描快照和设置页状态使用 PSRAM，普通 UI 分配在内部堆�
 
 
 设备默认名称采用 `LilygoBox_AABBCCDDEEFF` 格式，MAC 使用本机基础 MAC。默认名称在启动时生成，不额外写入存储。用户在设备设置中修改名称后，通过统一 NVS 事务保存到 `app_nvs` 分区的 `settings/device_name`，重启优先恢复用户名称；恢复出厂设置后重新使用默认名称。发现响应及连接状态同步使用同一名称，名称变化不影响设备 ID 和连接凭证。
+
+## 语音桥接与回声消除（ESP-SR AFE）
+
+- **流架构**：`VoiceBridge`（[voice_bridge.cpp](../main/app/voice_bridge.cpp)）接入 `espressif/esp-sr` AFE，配置为单麦+单参考通道 `"MR"`、`AFE_TYPE_VC`、`AFE_MODE_LOW_COST`、`AEC_MODE_FD_LOW_COST`、`AEC_NLP_LEVEL_NORMAL` 与 WebRTC NS 降噪，关闭设备端 `vad_init` / `agc_init` / `wakenet_init`（VAD/ASR 交由桌面端处理）。
+- **参考流对齐与上限**：下行向扬声器写 16 kHz PCM 时同步写入带约 100 ms 上限的 `ref_stream_`，上行读取麦克风后与 `ref_stream_` 交织喂入 `afe_handle->feed()`（无播音时参考通道补 `0`），再由 `ai_afe_fetch` 经 `fetch_with_delay(..., 50ms)` 取出干净音频上传。
+- **ESP32-P4 关键内存与稳定性经验**：
+  - **禁用 LP SRAM 混入堆**：必须配置 `CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n`，否则 `esp-sr` 可能分到 `0x5010xxxx`（LP SRAM），触发 ESP32-P4 PIE 向量指令（`dl_esp32p4_sr_memcpy`）`Load access fault`。
+  - **语音任务栈放 PSRAM 且安全退出**：`ai_afe_fetch` / `ai_uplink` / `ai_downlink` 使用 `tasks::CreateDetached(..., StackRegion::kPsram)`，`StopSession()` 必须等待任务全部退出后再调用 `DestroyAfe()`，避免内部 SRAM 不足或提前销毁崩溃。
+  - **保证 `wss://` TLS 发送**：`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096` 配合关闭 `CONFIG_MBEDTLS_HARDWARE_AES` / `CONFIG_MBEDTLS_HARDWARE_GCM`（改走 PSRAM 软件 AES/GCM），防止 `esp-sr` 启用后 `esp-aes` 因内部 DMA 描述符空间不足而发送失败。
+  - **避免双层回声消除**：板子麦 + 板子扬声器组合下，桌面端会跳过本地 WebRTC AEC3，仅由 P4 侧做一次 AEC，保证 100% 音量外放时仍可正常语音打断。

@@ -11,6 +11,7 @@
 #include <string>
 
 #include "app/audio_session_manager.h"
+#include "esp_afe_sr_iface.h"
 #include "esp_http_server.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
@@ -65,8 +66,12 @@ class VoiceBridge {
 
   static void UplinkTaskEntry(void* context);
   static void DownlinkTaskEntry(void* context);
+  static void AfeFetchTaskEntry(void* context);
   void RunUplinkLoop();
   void RunDownlinkLoop();
+  void RunAfeFetchLoop();
+  bool InitAfe();
+  void DestroyAfe();
 
   mutable std::mutex mutex_;
   AudioSessionManager* session_manager_ = nullptr;
@@ -75,9 +80,13 @@ class VoiceBridge {
   httpd_handle_t server_ = nullptr;
   int audio_fd_ = -1;
   StreamBufferHandle_t downlink_stream_ = nullptr;
+  StreamBufferHandle_t ref_stream_ = nullptr;
+  const esp_afe_sr_iface_t* afe_handle_ = nullptr;
+  esp_afe_sr_data_t* afe_data_ = nullptr;
   std::atomic<bool> running_{false};
   std::atomic<bool> uplink_done_{true};
   std::atomic<bool> downlink_done_{true};
+  std::atomic<bool> afe_fetch_done_{true};
   VoiceBridgeSnapshot snapshot_;
 };
 
