@@ -186,7 +186,7 @@ void RenderCameraError(CameraViewState* state, CameraError error) {
   config.width = state->width;
   config.height = kCameraPromptGroupHeight;
   config.icon = icon::kCamera;
-  config.icon_font = &lvgl_font_material_symbols_fill_56;
+  config.icon_font = &lvgl_font_material_symbols_56;
   config.title = "Camera unavailable";
   config.title_font = Font28();
   config.title_color = theme::FixedColors().camera_primary_text;

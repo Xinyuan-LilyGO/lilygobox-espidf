@@ -8,6 +8,7 @@
 #include "base/logger.h"
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/theme/theme_provider.h"
+#include "ui/views/agent_view.h"
 #include "ui/views/camera_view.h"
 #include "ui/views/cit_view.h"
 #include "ui/views/compass_view.h"
@@ -205,6 +206,9 @@ lv_obj_t* CreateAppView(lv_obj_t* parent, const app::AppEntry& app_entry,
     return nullptr;
   }
 
+  if (IsAppId(app_entry, "agent")) {
+    return CreateAgentView(parent, app_entry, config);
+  }
   if (IsAppId(app_entry, "camera")) {
     return CreateCameraView(parent, app_entry, config);
   }

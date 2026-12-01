@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <mutex>
 
+#include "app/audio_session_manager.h"
 #include "app/device_control.h"
 #include "app/storage/display_storage.h"
 #include "freertos/FreeRTOS.h"
@@ -442,6 +443,7 @@ class Application final {
   std::mutex control_battery_mutex_;
   hal::BatteryManagementStatus control_battery_status_;
   hal::DeviceProviderContext device_provider_context_;
+  app::AudioSessionManager audio_session_;
   hal::LvglPort lvgl_port_;
   ui::UiManager ui_manager_;
   std::atomic<int> current_screen_brightness_percent_{90};

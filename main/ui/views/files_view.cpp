@@ -293,7 +293,7 @@ const lv_font_t* Font36() { return &lvgl_font_google_sans_flex_36; }
  * @return 字体指针
  */
 const lv_font_t* MaterialFillIconFont32() {
-  return &lvgl_font_material_symbols_fill_32;
+  return &lvgl_font_material_symbols_32;
 }
 
 /**
@@ -301,7 +301,7 @@ const lv_font_t* MaterialFillIconFont32() {
  * @return 字体指针
  */
 const lv_font_t* MaterialOutlineIconFont44() {
-  return &lvgl_font_material_symbols_outline_44;
+  return &lvgl_font_material_symbols_44;
 }
 
 /**
@@ -309,7 +309,7 @@ const lv_font_t* MaterialOutlineIconFont44() {
  * @return 字体指针
  */
 const lv_font_t* FilesFillIconFont56() {
-  return &lvgl_font_material_symbols_fill_56;
+  return &lvgl_font_material_symbols_56;
 }
 
 /**

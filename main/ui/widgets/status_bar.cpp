@@ -58,7 +58,7 @@ const lv_font_t* Font24() { return &lvgl_font_google_sans_flex_24; }
  * @return 字体指针
  */
 const lv_font_t* MaterialFillIconFont22() {
-  return &lvgl_font_material_symbols_fill_22;
+  return &lvgl_font_material_symbols_22;
 }
 
 /**
@@ -66,7 +66,7 @@ const lv_font_t* MaterialFillIconFont22() {
  * @return 字体指针
  */
 const lv_font_t* MaterialFillIconFont32() {
-  return &lvgl_font_material_symbols_fill_32;
+  return &lvgl_font_material_symbols_32;
 }
 
 /**
@@ -74,7 +74,7 @@ const lv_font_t* MaterialFillIconFont32() {
  * @return 字体指针
  */
 const lv_font_t* ConnectivityOutlineIconFont38() {
-  return &lvgl_font_material_symbols_outline_w300_38;
+  return &lvgl_font_material_symbols_w300_38;
 }
 
 /**
@@ -82,7 +82,7 @@ const lv_font_t* ConnectivityOutlineIconFont38() {
  * @return 字体指针
  */
 const lv_font_t* BatteryOutlineIconFont46() {
-  return &lvgl_font_material_symbols_outline_w200_46;
+  return &lvgl_font_material_symbols_w200_46;
 }
 
 /**
@@ -400,7 +400,7 @@ bool StatusBar::Init(lv_obj_t* parent, int width) {
   }
   lv_obj_add_flag(keyboard_expansion_label_, LV_OBJ_FLAG_HIDDEN);
   app_connection_label_ = CreateLabel(object_, icon::kDevices,
-      lv_color_hex(text_color_hex_), &lvgl_font_material_symbols_fill_w300_34);
+      lv_color_hex(text_color_hex_), &lvgl_font_material_symbols_w300_34);
   if (app_connection_label_ == nullptr) {
     lv_obj_delete(object_);
     object_ = nullptr;

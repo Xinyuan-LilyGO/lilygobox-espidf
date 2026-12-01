@@ -3,6 +3,7 @@
  */
 #include "ui/widgets/shared_keyboard.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -12,8 +13,13 @@
 #include "app/storage/input_method_storage.h"
 #include "hal/lvgl_port.h"
 #include "hal/providers/keyboard_expansion_provider.h"
+#include "src/draw/lv_draw_private.h"
+#include "src/widgets/ime/lv_ime_pinyin_private.h"
 #include "ui/haptic_feedback.h"
+#include "ui/resources/fonts/font_assets.h"
+#include "ui/resources/fonts/icon_assets.h"
 #include "ui/theme/theme_provider.h"
+#include "ui/widgets/icon_button_style.h"
 
 namespace lilygo_box::ui {
 namespace {
@@ -21,6 +27,9 @@ namespace {
 constexpr int kKeyboardRadius = 8;
 constexpr int kKeyboardPadRow = 8;
 constexpr int kKeyboardPadColumn = 4;
+constexpr int kDismissBarHeight = 64;
+constexpr int kDismissButtonSize = 56;
+constexpr int kDismissButtonRightMargin = 24;
 constexpr int kTextAreaActivationDragThreshold = 12;
 constexpr uint32_t kTextAreaScrollAnimationDurationMs = 1;
 constexpr size_t kMaximumSharedKeyboardCount = 16;
@@ -176,6 +185,55 @@ struct TextAreaKeyboardBinding {
   bool was_focused_on_press = false;
   bool allow_focus_event = false;
 };
+
+struct SharedKeyboardImeState {
+  bool chinese_mode = false;
+  lv_obj_t* keyboard = nullptr;
+  lv_obj_t* ime = nullptr;
+};
+
+bool CreateSharedKeyboardIme(SharedKeyboardImeState* state);
+
+void SharedKeyboardImeDeleteEventCallback(lv_event_t* event) {
+  auto* state =
+      static_cast<SharedKeyboardImeState*>(lv_event_get_user_data(event));
+  lv_obj_t* ime = lv_event_get_target_obj(event);
+  // This LVGL version owns the attached keyboard and has no public detach API.
+  // Detach before its destructor and remove callbacks that would retain the IME.
+  for (uint32_t i = lv_obj_get_event_count(state->keyboard); i > 0; --i) {
+    lv_event_dsc_t* descriptor = lv_obj_get_event_dsc(state->keyboard, i - 1);
+    if (lv_event_dsc_get_user_data(descriptor) == ime) {
+      lv_obj_remove_event(state->keyboard, i - 1);
+    }
+  }
+  reinterpret_cast<lv_ime_pinyin_t*>(ime)->kb = nullptr;
+  state->ime = nullptr;
+}
+
+void DeleteSharedKeyboardIme(SharedKeyboardImeState* state) {
+  if (state != nullptr && state->ime != nullptr) {
+    lv_obj_delete(state->ime);
+  }
+}
+
+void SharedKeyboardImeStateDeleteEventCallback(lv_event_t* event) {
+  auto* state =
+      static_cast<SharedKeyboardImeState*>(lv_event_get_user_data(event));
+  DeleteSharedKeyboardIme(state);
+  delete state;
+}
+
+SharedKeyboardImeState* GetSharedKeyboardImeState(lv_obj_t* keyboard) {
+  for (uint32_t i = 0; i < lv_obj_get_event_count(keyboard); ++i) {
+    lv_event_dsc_t* descriptor = lv_obj_get_event_dsc(keyboard, i);
+    if (lv_event_dsc_get_cb(descriptor) ==
+        SharedKeyboardImeStateDeleteEventCallback) {
+      return static_cast<SharedKeyboardImeState*>(
+          lv_event_dsc_get_user_data(descriptor));
+    }
+  }
+  return nullptr;
+}
 
 /**
  * @brief 判断文本是否为有效十进制数
@@ -365,6 +423,10 @@ void ActivateTextAreaAfterRelease(
   }
 
   lv_obj_t* previous = lv_keyboard_get_textarea(binding->keyboard);
+  auto* ime_state = GetSharedKeyboardImeState(binding->keyboard);
+  if (previous != text_area) {
+    DeleteSharedKeyboardIme(ime_state);
+  }
   lv_indev_t* indev = lv_indev_active();
   if (previous != nullptr && previous != text_area) {
     lv_obj_send_event(previous, LV_EVENT_DEFOCUSED, indev);
@@ -378,20 +440,32 @@ void ActivateTextAreaAfterRelease(
                              binding->accepted_chars, binding->initial_mode));
   if (ShouldShowSharedKeyboardInternal()) {
     lv_obj_remove_flag(binding->keyboard, LV_OBJ_FLAG_HIDDEN);
+    if (ime_state != nullptr && ime_state->chinese_mode) {
+      CreateSharedKeyboardIme(ime_state);
+    }
   } else {
+    DeleteSharedKeyboardIme(ime_state);
     lv_obj_add_flag(binding->keyboard, LV_OBJ_FLAG_HIDDEN);
   }
   lv_obj_move_to_index(binding->keyboard, -1);
+  if (ime_state != nullptr && ime_state->ime != nullptr) {
+    lv_obj_move_foreground(lv_ime_pinyin_get_cand_panel(ime_state->ime));
+  }
   binding->allow_focus_event = true;
   lv_obj_send_event(text_area, LV_EVENT_FOCUSED, indev);
   binding->allow_focus_event = false;
 }
 
-/**
- * @brief 获取共享键盘字体
- * @return 字体指针
- */
 const lv_font_t* KeyboardFont() { return &lv_font_montserrat_26; }
+
+static const lv_font_t* KeyboardChineseFont() {
+  static const lv_font_t font = [] {
+    lv_font_t font = lvgl_font_google_sans_flex_24;
+    font.fallback = &lvgl_font_noto_sans_sc_24;
+    return font;
+  }();
+  return &font;
+}
 
 /**
  * @brief 合并 LVGL 样式部件和状态选择器
@@ -403,6 +477,89 @@ lv_style_selector_t StyleSelector(lv_part_t part, lv_state_t state) {
   return static_cast<lv_style_selector_t>(
       static_cast<lv_style_selector_t>(part) |
       static_cast<lv_style_selector_t>(state));
+}
+
+void CandidatePanelDrawTaskCallback(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_DRAW_TASK_ADDED) {
+    return;
+  }
+  lv_obj_t* panel = static_cast<lv_obj_t*>(lv_event_get_current_target(event));
+  lv_draw_task_t* draw_task = lv_event_get_draw_task(event);
+  if (panel == nullptr || draw_task == nullptr ||
+      lv_draw_task_get_type(draw_task) != LV_DRAW_TASK_TYPE_FILL) {
+    return;
+  }
+  const auto* base_dsc = static_cast<const lv_draw_dsc_base_t*>(
+      lv_draw_task_get_draw_dsc(draw_task));
+  if (base_dsc == nullptr || base_dsc->part != LV_PART_ITEMS) {
+    return;
+  }
+  const char* txt = lv_buttonmatrix_get_button_text(panel, base_dsc->id1);
+  if (txt == nullptr ||
+      (std::strcmp(txt, LV_SYMBOL_LEFT) != 0 &&
+          std::strcmp(txt, LV_SYMBOL_RIGHT) != 0)) {
+    return;
+  }
+  lv_area_t* area = &draw_task->area;
+  const int32_t width = lv_area_get_width(area);
+  const int32_t height = lv_area_get_height(area);
+  const int32_t side = std::min(width, height);
+  if (side <= 0) {
+    return;
+  }
+  const int32_t center_x = (area->x1 + area->x2) / 2;
+  const int32_t center_y = (area->y1 + area->y2) / 2;
+  area->x1 = center_x - side / 2;
+  area->x2 = area->x1 + side - 1;
+  area->y1 = center_y - side / 2;
+  area->y2 = area->y1 + side - 1;
+}
+
+bool CreateSharedKeyboardIme(SharedKeyboardImeState* state) {
+  if (state->ime != nullptr) {
+    return true;
+  }
+  state->ime = lv_ime_pinyin_create(lv_obj_get_parent(state->keyboard));
+  if (state->ime == nullptr) {
+    return false;
+  }
+  lv_obj_add_event_cb(state->ime, SharedKeyboardImeDeleteEventCallback,
+      LV_EVENT_DELETE, state);
+  lv_ime_pinyin_set_keyboard(state->ime, state->keyboard);
+  lv_obj_set_style_text_font(state->ime, KeyboardChineseFont(), LV_PART_MAIN);
+
+  lv_obj_t* panel = lv_ime_pinyin_get_cand_panel(state->ime);
+  lv_obj_set_parent(panel, state->keyboard);
+  lv_obj_add_flag(panel,
+      static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_IGNORE_LAYOUT |
+          LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_HIDDEN));
+  lv_obj_set_size(panel, lv_obj_get_width(state->keyboard) - 96 - 88, 52);
+  lv_obj_align(panel, LV_ALIGN_TOP_LEFT, 96,
+      -(lv_obj_get_style_pad_top(state->keyboard, LV_PART_MAIN) + 52) / 2);
+  const auto& colors = theme::ActiveThemeColors();
+  lv_obj_set_style_border_width(panel, 0, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(
+      panel, lv_color_hex(colors.keyboard_background), LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, LV_PART_MAIN);
+  lv_obj_set_style_text_color(
+      panel, lv_color_hex(colors.on_keyboard_key), LV_PART_MAIN);
+  lv_obj_set_style_text_font(panel, KeyboardChineseFont(), LV_PART_MAIN);
+  lv_obj_set_style_text_font(panel, KeyboardChineseFont(), LV_PART_ITEMS);
+  lv_obj_set_style_radius(panel, kKeyboardRadius, LV_PART_ITEMS);
+  lv_obj_set_style_bg_opa(panel, LV_OPA_TRANSP, LV_PART_ITEMS);
+  lv_obj_set_style_text_color(
+      panel, lv_color_hex(colors.on_keyboard_key), LV_PART_ITEMS);
+  lv_obj_set_style_bg_color(panel, lv_color_hex(colors.keyboard_key_pressed),
+      StyleSelector(LV_PART_ITEMS, LV_STATE_PRESSED));
+  lv_obj_set_style_bg_opa(panel, LV_OPA_COVER,
+      StyleSelector(LV_PART_ITEMS, LV_STATE_PRESSED));
+  lv_obj_set_style_text_color(panel, lv_color_hex(colors.on_keyboard_key),
+      StyleSelector(LV_PART_ITEMS, LV_STATE_PRESSED));
+  lv_obj_add_flag(panel, LV_OBJ_FLAG_SEND_DRAW_TASK_EVENTS);
+  lv_obj_add_event_cb(
+      panel, CandidatePanelDrawTaskCallback, LV_EVENT_DRAW_TASK_ADDED, nullptr);
+  lv_obj_move_foreground(panel);
+  return true;
 }
 
 /**
@@ -445,6 +602,9 @@ void ConfigureSharedKeyboardStyle(lv_obj_t* keyboard) {
   lv_obj_set_style_border_width(keyboard, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_left(keyboard, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_right(keyboard, 0, LV_PART_MAIN);
+  lv_obj_set_style_pad_top(keyboard,
+      lv_obj_get_style_pad_top(keyboard, LV_PART_MAIN) + kDismissBarHeight,
+      LV_PART_MAIN);
   lv_obj_set_style_pad_row(keyboard, kKeyboardPadRow, LV_PART_MAIN);
   lv_obj_set_style_pad_column(keyboard, kKeyboardPadColumn, LV_PART_MAIN);
   lv_obj_set_style_text_font(keyboard, KeyboardFont(), LV_PART_MAIN);
@@ -455,6 +615,7 @@ void ConfigureSharedKeyboardStyle(lv_obj_t* keyboard) {
       lv_color_hex(theme::ActiveThemeColors().keyboard_key), LV_PART_ITEMS);
   lv_obj_set_style_bg_opa(keyboard, LV_OPA_COVER, LV_PART_ITEMS);
   lv_obj_set_style_border_width(keyboard, 0, LV_PART_ITEMS);
+  lv_obj_set_style_text_font(keyboard, KeyboardFont(), LV_PART_ITEMS);
   lv_obj_set_style_text_color(keyboard, content_color, LV_PART_ITEMS);
 
   lv_obj_set_style_bg_color(keyboard,
@@ -467,6 +628,109 @@ void ConfigureSharedKeyboardStyle(lv_obj_t* keyboard) {
       StyleSelector(LV_PART_ITEMS, LV_STATE_CHECKED));
   lv_obj_set_style_text_color(
       keyboard, content_color, StyleSelector(LV_PART_ITEMS, LV_STATE_CHECKED));
+}
+
+void SharedKeyboardLanguageEventCallback(lv_event_t* event) {
+  auto* state =
+      static_cast<SharedKeyboardImeState*>(lv_event_get_user_data(event));
+  PlayUiHapticFeedback();
+  if (state->chinese_mode) {
+    DeleteSharedKeyboardIme(state);
+    state->chinese_mode = false;
+  } else {
+    state->chinese_mode = CreateSharedKeyboardIme(state);
+  }
+  lv_obj_t* button = lv_event_get_current_target_obj(event);
+  lv_label_set_text(
+      lv_obj_get_child(button, 0), state->chinese_mode ? "中" : "EN");
+}
+
+bool CreateSharedKeyboardLanguageButton(SharedKeyboardImeState* state) {
+  lv_obj_t* button = lv_button_create(state->keyboard);
+  if (button == nullptr) {
+    return false;
+  }
+
+  lv_obj_remove_style_all(button);
+  lv_obj_remove_flag(button,
+      static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE |
+          LV_OBJ_FLAG_SCROLL_ON_FOCUS | LV_OBJ_FLAG_CLICK_FOCUSABLE));
+  lv_obj_add_flag(button, static_cast<lv_obj_flag_t>(
+      LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_FLOATING));
+  lv_obj_set_size(button, 64, 44);
+  lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(button,
+      lv_color_hex(theme::ActiveThemeColors().keyboard_key_pressed),
+      LV_STATE_PRESSED);
+  lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_STATE_PRESSED);
+  const int32_t top_strip_height =
+      lv_obj_get_style_pad_top(state->keyboard, LV_PART_MAIN);
+  lv_obj_align(button, LV_ALIGN_TOP_LEFT, 24, -(top_strip_height + 44) / 2);
+  lv_obj_add_event_cb(button, SharedKeyboardLanguageEventCallback,
+      LV_EVENT_CLICKED, state);
+
+  lv_obj_t* label = lv_label_create(button);
+  if (label == nullptr) {
+    return false;
+  }
+  lv_obj_set_style_text_font(label, KeyboardChineseFont(), LV_PART_MAIN);
+  lv_obj_set_style_text_color(label,
+      lv_color_hex(theme::ActiveThemeColors().on_keyboard_key), LV_PART_MAIN);
+  lv_label_set_text(label, state->chinese_mode ? "中" : "EN");
+  lv_obj_center(label);
+  return true;
+}
+
+void SharedKeyboardDismissEventCallback(lv_event_t* event) {
+  auto* keyboard = static_cast<lv_obj_t*>(lv_event_get_user_data(event));
+  PlayUiHapticFeedback();
+  lv_obj_t* ta = lv_keyboard_get_textarea(keyboard);
+  HideSharedKeyboard(keyboard);
+  if (ta != nullptr) {
+    lv_obj_remove_state(ta, LV_STATE_FOCUSED);
+    lv_obj_send_event(ta, LV_EVENT_CANCEL, nullptr);
+    lv_obj_send_event(ta, LV_EVENT_DEFOCUSED, nullptr);
+  }
+}
+
+bool CreateSharedKeyboardDismissButton(lv_obj_t* keyboard) {
+  lv_obj_t* button = lv_button_create(keyboard);
+  if (button == nullptr) {
+    return false;
+  }
+
+  lv_obj_remove_style_all(button);
+  lv_obj_remove_flag(button,
+      static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE |
+          LV_OBJ_FLAG_SCROLL_ON_FOCUS | LV_OBJ_FLAG_CLICK_FOCUSABLE));
+  lv_obj_add_flag(button, static_cast<lv_obj_flag_t>(
+      LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_FLOATING));
+  lv_obj_set_size(button, kDismissButtonSize, kDismissButtonSize);
+  ApplyCircularIconButtonFeedback(button);
+  lv_obj_set_style_bg_color(button,
+      lv_color_hex(theme::ActiveThemeColors().keyboard_key_pressed),
+      LV_STATE_PRESSED);
+  lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_STATE_PRESSED);
+  // Child alignment starts below the keyboard padding; center vertically inside pad_top.
+  const int32_t top_strip_height =
+      lv_obj_get_style_pad_top(keyboard, LV_PART_MAIN);
+  lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -kDismissButtonRightMargin,
+      -(top_strip_height + kDismissButtonSize) / 2);
+  lv_obj_add_event_cb(button, SharedKeyboardDismissEventCallback,
+      LV_EVENT_CLICKED, keyboard);
+
+  lv_obj_t* label = lv_label_create(button);
+  if (label == nullptr) {
+    return false;
+  }
+  lv_obj_set_style_text_font(
+      label, &lvgl_font_material_symbols_56, LV_PART_MAIN);
+  lv_obj_set_style_text_color(label,
+      lv_color_hex(theme::ActiveThemeColors().on_keyboard_key), LV_PART_MAIN);
+  lv_label_set_text(label, icon::kKeyboardArrowDown);
+  lv_obj_center(label);
+  return true;
 }
 
 /**
@@ -492,34 +756,56 @@ void SharedKeyboardModeEventCallback(lv_event_t* event) {
     return;
   }
 
+  auto* ime_state = GetSharedKeyboardImeState(keyboard);
+  if (std::strcmp(text, ",") == 0 || std::strcmp(text, ".") == 0) {
+    // End composition before punctuation so later candidates cannot replace it.
+    lv_event_stop_bubbling(event);
+    lv_event_stop_processing(event);
+    DeleteSharedKeyboardIme(ime_state);
+    lv_obj_t* text_area = lv_keyboard_get_textarea(keyboard);
+    if (text_area != nullptr) {
+      lv_textarea_add_text(text_area, text);
+    }
+    if (ime_state != nullptr && ime_state->chinese_mode) {
+      CreateSharedKeyboardIme(ime_state);
+    }
+    return;
+  }
+
+  const lv_keyboard_mode_t mode = lv_keyboard_get_mode(keyboard);
+  lv_keyboard_mode_t next_mode;
   if (std::strcmp(text, LV_SYMBOL_KEYBOARD) == 0) {
-    const lv_keyboard_mode_t mode = lv_keyboard_get_mode(keyboard);
-    lv_keyboard_mode_t next_mode = LV_KEYBOARD_MODE_USER_1;
+    next_mode = LV_KEYBOARD_MODE_USER_1;
     if (mode == LV_KEYBOARD_MODE_USER_1 || mode == LV_KEYBOARD_MODE_USER_2) {
       next_mode = LV_KEYBOARD_MODE_USER_3;
     } else if (mode == LV_KEYBOARD_MODE_USER_3) {
       next_mode = LV_KEYBOARD_MODE_USER_4;
     }
-    lv_keyboard_set_mode(keyboard, next_mode);
-    EnableSharedKeyboardReleaseActivation(keyboard);
-    lv_event_stop_processing(event);
+  } else if (std::strcmp(text, LV_SYMBOL_EJECT) == 0) {
+    if (mode == LV_KEYBOARD_MODE_USER_1) {
+      next_mode = LV_KEYBOARD_MODE_USER_2;
+    } else if (mode == LV_KEYBOARD_MODE_USER_2) {
+      next_mode = LV_KEYBOARD_MODE_USER_1;
+    } else {
+      return;
+    }
+  } else {
     return;
   }
 
-  if (std::strcmp(text, LV_SYMBOL_EJECT) != 0) {
-    return;
+  lv_keyboard_set_mode(keyboard, next_mode);
+  EnableSharedKeyboardReleaseActivation(keyboard);
+  // Start a fresh composition so later candidates cannot replace text entered
+  // using the uppercase, numeric or symbol layouts.
+  if (ime_state != nullptr && ime_state->ime != nullptr) {
+    DeleteSharedKeyboardIme(ime_state);
+    if (ime_state->chinese_mode) {
+      CreateSharedKeyboardIme(ime_state);
+    }
   }
-
-  const lv_keyboard_mode_t mode = lv_keyboard_get_mode(keyboard);
-  if (mode == LV_KEYBOARD_MODE_USER_1) {
-    lv_keyboard_set_mode(keyboard, LV_KEYBOARD_MODE_USER_2);
-    EnableSharedKeyboardReleaseActivation(keyboard);
-    lv_event_stop_processing(event);
-  } else if (mode == LV_KEYBOARD_MODE_USER_2) {
-    lv_keyboard_set_mode(keyboard, LV_KEYBOARD_MODE_USER_1);
-    EnableSharedKeyboardReleaseActivation(keyboard);
-    lv_event_stop_processing(event);
-  }
+  // Keep the IME from interpreting the layout key as its K9/K26 mode switch.
+  lv_event_stop_bubbling(event);
+  lv_event_stop_processing(event);
 }
 
 /**
@@ -683,7 +969,12 @@ void RefreshSharedKeyboardVisibility() {
     }
     if (visible) {
       lv_obj_remove_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
+      auto* ime_state = GetSharedKeyboardImeState(keyboard);
+      if (ime_state != nullptr && ime_state->chinese_mode) {
+        CreateSharedKeyboardIme(ime_state);
+      }
     } else {
+      DeleteSharedKeyboardIme(GetSharedKeyboardImeState(keyboard));
       lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
     }
   }
@@ -696,8 +987,7 @@ void DefocusSharedKeyboardTextAreas() {
     }
 
     lv_obj_t* text_area = lv_keyboard_get_textarea(keyboard);
-    lv_keyboard_set_textarea(keyboard, nullptr);
-    lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
+    HideSharedKeyboard(keyboard);
     if (text_area == nullptr) {
       continue;
     }
@@ -718,8 +1008,22 @@ lv_obj_t* CreateSharedKeyboard(
     return nullptr;
   }
 
+  auto* ime_state = new (std::nothrow) SharedKeyboardImeState();
+  if (ime_state == nullptr) {
+    lv_obj_delete(keyboard);
+    return nullptr;
+  }
+  ime_state->keyboard = keyboard;
+  lv_obj_add_event_cb(keyboard, SharedKeyboardImeStateDeleteEventCallback,
+      LV_EVENT_DELETE, ime_state);
+
   lv_obj_set_size(keyboard, config.width, config.height);
   ConfigureSharedKeyboardStyle(keyboard);
+  if (!CreateSharedKeyboardLanguageButton(ime_state) ||
+      !CreateSharedKeyboardDismissButton(keyboard)) {
+    lv_obj_delete(keyboard);
+    return nullptr;
+  }
   ConfigureSharedKeyboardMap(keyboard);
   lv_obj_align(keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
   lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
@@ -766,6 +1070,7 @@ void HideSharedKeyboard(lv_obj_t* keyboard) {
     return;
   }
 
+  DeleteSharedKeyboardIme(GetSharedKeyboardImeState(keyboard));
   lv_keyboard_set_textarea(keyboard, nullptr);
   lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
 }

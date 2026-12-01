@@ -153,6 +153,7 @@ def normalize_generated_file(
             lambda match: f"{match.group(1)} {value}",
             content,
         )
+    content = re.sub(r"^ \* @License:.*\r?\n", "", content, flags=re.MULTILINE)
     output_path.write_text(content.rstrip("\r\n") + "\n", encoding="utf-8")
 
 

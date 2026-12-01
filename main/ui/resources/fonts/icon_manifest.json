@@ -14,24 +14,25 @@
   },
   "fonts": [
     {
-      "id": "material_rounded_fill_22",
-      "object_name": "lvgl_font_material_symbols_fill_22",
+      "id": "material_rounded_22",
+      "object_name": "lvgl_font_material_symbols_22",
       "style": "fill",
       "size": 22,
       "optical_size": 22,
-      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_fill_22.c",
+      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_22.c",
       "icons": ["Bolt"]
     },
     {
-      "id": "material_rounded_fill_32",
-      "object_name": "lvgl_font_material_symbols_fill_32",
-      "style": "fill",
+      "id": "material_rounded_32",
+      "object_name": "lvgl_font_material_symbols_32",
+      "style": "outline",
       "size": 32,
       "optical_size": 32,
-      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_fill_32.c",
+      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_32.c",
       "icon_set": "all_used",
       "exclude_icons": [
         "BatteryAndroid0",
+        "Chat",
         "Keyboard",
         "Devices",
         "VolumeOff",
@@ -41,13 +42,20 @@
       ]
     },
     {
-      "id": "material_rounded_fill_44",
-      "object_name": "lvgl_font_material_symbols_fill_44",
-      "style": "fill",
+      "id": "material_rounded_44",
+      "object_name": "lvgl_font_material_symbols_44",
+      "style": "outline",
       "size": 44,
       "optical_size": 44,
-      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_fill_44.c",
+      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_44.c",
       "icons": [
+        "Add",
+        "NearMe",
+        "ArrowBack",
+        "Chat",
+        "Check",
+        "ChevronRight",
+        "Close",
         "Delete",
         "Folder",
         "PowerSettingsNew",
@@ -56,44 +64,8 @@
       ]
     },
     {
-      "id": "material_rounded_fill_56",
-      "object_name": "lvgl_font_material_symbols_fill_56",
-      "style": "fill",
-      "size": 56,
-      "optical_size": 48,
-      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_fill_56.c",
-      "icons": [
-        "Camera",
-        "FolderOpen",
-        "Menu",
-        "Music",
-        "PowerSettingsNew",
-        "RestartAlt",
-        "SdStorage",
-        "SettingsInputAntenna",
-        "VolumeOff",
-        "VolumeUp"
-      ]
-    },
-    {
-      "id": "material_rounded_outline_44",
-      "object_name": "lvgl_font_material_symbols_outline_44",
-      "style": "outline",
-      "size": 44,
-      "optical_size": 44,
-      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_outline_44.c",
-      "icons": [
-        "Add",
-        "NearMe",
-        "ArrowBack",
-        "Check",
-        "ChevronRight",
-        "Close"
-      ]
-    },
-    {
-      "id": "material_rounded_outline_w200_46",
-      "object_name": "lvgl_font_material_symbols_outline_w200_46",
+      "id": "material_rounded_w200_46",
+      "object_name": "lvgl_font_material_symbols_w200_46",
       "style": "outline",
       "size": 46,
       "optical_size": 24,
@@ -103,12 +75,12 @@
         "opsz": 24,
         "wght": 200
       },
-      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_outline_w200_46.c",
+      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_w200_46.c",
       "icons": ["BatteryAndroid0"]
     },
     {
-      "id": "material_rounded_outline_w300_38",
-      "object_name": "lvgl_font_material_symbols_outline_w300_38",
+      "id": "material_rounded_w300_38",
+      "object_name": "lvgl_font_material_symbols_w300_38",
       "style": "outline",
       "size": 38,
       "optical_size": 24,
@@ -118,43 +90,44 @@
         "opsz": 24,
         "wght": 300
       },
-      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_outline_w300_38.c",
+      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_w300_38.c",
       "icons": ["Keyboard"]
     },
     {
-      "id": "material_rounded_fill_w300_34",
-      "object_name": "lvgl_font_material_symbols_fill_w300_34",
+      "id": "material_rounded_w300_34",
+      "object_name": "lvgl_font_material_symbols_w300_34",
       "style": "outline",
       "size": 34,
       "optical_size": 24,
       "variation_axes": {
-        "FILL": 1,
+        "FILL": 0,
         "GRAD": 0,
         "opsz": 24,
         "wght": 300
       },
-      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_fill_w300_34.c",
+      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_w300_34.c",
       "icons": ["Devices"]
     },
     {
-      "id": "material_rounded_outline_56",
-      "object_name": "lvgl_font_material_symbols_outline_56",
+      "id": "material_rounded_56",
+      "object_name": "lvgl_font_material_symbols_56",
       "style": "outline",
       "size": 56,
       "optical_size": 48,
-      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_outline_56.c",
+      "output": "main/ui/resources/fonts/icons/lvgl_font_material_rounded_56.c",
       "icon_set": "all_used",
       "exclude_icons": [
-        "Camera",
         "Keyboard",
+        "Chat",
         "Devices",
-        "Music",
-        "SdStorage",
-        "SettingsInputAntenna",
+        "Mic",
+        "MicOff",
+        "GraphicEq",
+        "HourglassTop",
+        "Stop",
         "SignalWifiStatusbarNotConnected",
         "Usb",
-        "Visibility",
-        "VolumeOff"
+        "Visibility"
       ]
     }
   ],
@@ -179,6 +152,7 @@
     "Camera": {"cpp_name": "kCamera", "codepoint": 58287},
     "Cancel": {"cpp_name": "kCancel", "codepoint": 59528},
     "CellTower": {"cpp_name": "kCellTower", "codepoint": 60346},
+    "Chat": {"cpp_name": "kChat", "codepoint": 57545},
     "Link": {"cpp_name": "kLink", "codepoint": 57687},
     "Check": {"cpp_name": "kCheck", "codepoint": 58826},
     "CheckCircle": {"cpp_name": "kCheckCircle", "codepoint": 59500},
@@ -191,6 +165,9 @@
     "Folder": {"cpp_name": "kFolder", "codepoint": 58055},
     "FolderOpen": {"cpp_name": "kFolderOpen", "codepoint": 58056},
     "Home": {"cpp_name": "kHome", "codepoint": 59826},
+    "GraphicEq": {"cpp_name": "kGraphicEq", "codepoint": 57784},
+    "HourglassTop": {"cpp_name": "kHourglassTop", "codepoint": 59995},
+    "Stop": {"cpp_name": "kStop", "codepoint": 57415},
     "Image": {"cpp_name": "kImage", "codepoint": 58356},
     "Info": {"cpp_name": "kInfo", "codepoint": 59534},
     "Keyboard": {"cpp_name": "kKeyboard", "codepoint": 58130},
@@ -205,6 +182,8 @@
     "Lock": {"cpp_name": "kLock", "codepoint": 59545},
     "Memory": {"cpp_name": "kMemory", "codepoint": 58146},
     "Menu": {"cpp_name": "kMenu", "codepoint": 58834},
+    "Mic": {"cpp_name": "kMic", "codepoint": 57385},
+    "MicOff": {"cpp_name": "kMicOff", "codepoint": 57387},
     "Music": {"cpp_name": "kMusic", "codepoint": 58373},
     "NearMe": {
       "cpp_name": "kNearMe",

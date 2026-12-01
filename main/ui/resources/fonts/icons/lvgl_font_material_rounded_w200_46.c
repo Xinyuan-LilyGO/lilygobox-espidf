@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 46 px
  * Bpp: 4
- * Opts: --no-compress --no-prefilter --bpp 4 --size 46 --font assets/icon/material_symbols/MaterialSymbolsRounded.ttf -r 62221 --format lvgl --lv-include lvgl.h --lv-font-name lvgl_font_material_symbols_outline_w200_46 -o main/ui/resources/fonts/icons/lvgl_font_material_rounded_outline_w200_46.c
+ * Opts: --no-compress --no-prefilter --bpp 4 --size 46 --font assets/icon/material_symbols/MaterialSymbolsRounded.ttf -r 62221 --format lvgl --lv-include lvgl.h --lv-font-name lvgl_font_material_symbols_w200_46 -o main/ui/resources/fonts/icons/lvgl_font_material_rounded_w200_46.c
  * Variation axes: FILL=0, GRAD=0, opsz=24, wght=200
  ******************************************************************************/
 
@@ -11,11 +11,11 @@
 #include "lvgl.h"
 #endif
 
-#ifndef LVGL_FONT_MATERIAL_SYMBOLS_OUTLINE_W200_46
-#define LVGL_FONT_MATERIAL_SYMBOLS_OUTLINE_W200_46 1
+#ifndef LVGL_FONT_MATERIAL_SYMBOLS_W200_46
+#define LVGL_FONT_MATERIAL_SYMBOLS_W200_46 1
 #endif
 
-#if LVGL_FONT_MATERIAL_SYMBOLS_OUTLINE_W200_46
+#if LVGL_FONT_MATERIAL_SYMBOLS_W200_46
 
 /*-----------------
  *    BITMAPS
@@ -139,9 +139,9 @@ static lv_font_fmt_txt_dsc_t font_dsc = {
 
 /*Initialize a public general font descriptor*/
 #if LVGL_VERSION_MAJOR >= 8
-const lv_font_t lvgl_font_material_symbols_outline_w200_46 = {
+const lv_font_t lvgl_font_material_symbols_w200_46 = {
 #else
-lv_font_t lvgl_font_material_symbols_outline_w200_46 = {
+lv_font_t lvgl_font_material_symbols_w200_46 = {
 #endif
     .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,    /*Function pointer to get glyph's data*/
     .get_glyph_bitmap = lv_font_get_bitmap_fmt_txt,    /*Function pointer to get glyph's bitmap*/
@@ -163,4 +163,4 @@ lv_font_t lvgl_font_material_symbols_outline_w200_46 = {
 
 
 
-#endif /*#if LVGL_FONT_MATERIAL_SYMBOLS_OUTLINE_W200_46*/
+#endif /*#if LVGL_FONT_MATERIAL_SYMBOLS_W200_46*/

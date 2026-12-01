@@ -2,6 +2,7 @@
  * @Description: 系统应用初始化、任务调度与电源状态管理实现
  */
 #include "app/application.h"
+#include "app/voice_bridge.h"
 
 #include "app/device_identity.h"
 
@@ -695,6 +696,29 @@ bool Application::Init() {
     LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
         "Initialize app connection failed\n");
   }
+  audio_session_.SetAudioProvider(device_provider_context_.audio);
+  audio_session_.SetMusicHooks({
+      .is_playing =
+          [this]() {
+            if (device_provider_context_.audio == nullptr) return false;
+            hal::AudioFilePlaybackStatus status{};
+            return device_provider_context_.audio->ReadAudioFileStatus(
+                       &status) &&
+                   status.state == hal::AudioFilePlaybackState::kPlaying;
+          },
+      .pause_for_focus =
+          [this]() {
+            return device_provider_context_.audio != nullptr &&
+                   device_provider_context_.audio->PauseAudioFile();
+          },
+      .resume_from_focus =
+          [this]() {
+            return device_provider_context_.audio != nullptr &&
+                   device_provider_context_.audio->ResumeAudioFile();
+          },
+  });
+  app::VoiceBridge::Instance().Initialize(
+      &audio_session_, device_provider_context_.audio);
   if (!app::FirmwareUpdateManager::Instance().Initialize(
           device_provider_context_.wifi, *this)) {
     LogMessage(LogLevel::kWarning, __FILE__, __LINE__,

@@ -647,7 +647,14 @@ void ApplyRadioSwitchTheme(lv_obj_t* switch_object) {
  * @brief 获取 24 号 Google Sans 字体
  * @return 字体指针
  */
-const lv_font_t* Font24() { return &lvgl_font_google_sans_flex_24; }
+const lv_font_t* Font24() {
+  static const auto with_fallback = [] {
+    lv_font_t font = lvgl_font_google_sans_flex_24;
+    font.fallback = &lvgl_font_noto_sans_sc_24;
+    return font;
+  }();
+  return &with_fallback;
+}
 
 /**
  * @brief 获取 28 号 Google Sans 字体
@@ -668,7 +675,7 @@ const lv_font_t* Font36() { return &lvgl_font_google_sans_flex_36; }
  * @return 字体指针
  */
 const lv_font_t* OutlineIconFont44() {
-  return &lvgl_font_material_symbols_outline_44;
+  return &lvgl_font_material_symbols_44;
 }
 
 /**
@@ -676,7 +683,7 @@ const lv_font_t* OutlineIconFont44() {
  * @return 字体指针
  */
 const lv_font_t* OutlineIconFont56() {
-  return &lvgl_font_material_symbols_outline_56;
+  return &lvgl_font_material_symbols_56;
 }
 
 /**
@@ -684,7 +691,7 @@ const lv_font_t* OutlineIconFont56() {
  * @return 字体指针
  */
 const lv_font_t* FillIconFont32() {
-  return &lvgl_font_material_symbols_fill_32;
+  return &lvgl_font_material_symbols_32;
 }
 
 /**
@@ -692,7 +699,7 @@ const lv_font_t* FillIconFont32() {
  * @return 字体指针
  */
 const lv_font_t* FillIconFont44() {
-  return &lvgl_font_material_symbols_fill_44;
+  return &lvgl_font_material_symbols_44;
 }
 
 /**
@@ -700,7 +707,7 @@ const lv_font_t* FillIconFont44() {
  * @return 字体指针
  */
 const lv_font_t* FillIconFont56() {
-  return &lvgl_font_material_symbols_fill_56;
+  return &lvgl_font_material_symbols_56;
 }
 
 /**
@@ -1638,12 +1645,12 @@ void DrawUserChatMessage(lv_layer_t* layer, int timeline_x, int timeline_width,
   const uint32_t text_color =
       outgoing ? kOnPrimaryColor : theme::ActiveThemeColors().on_surface;
   const int bubble_x = timeline_x + rendered.content_x;
+  const int bubble_radius =
+      rendered.text_height <= lv_font_get_line_height(Font24()) + 8
+          ? rendered.content_height / 2
+          : 20;
   DrawChatRectangle(layer, bubble_x, row_y, rendered.content_width,
-      rendered.content_height, bubble_color, 20);
-  const int corner_x =
-      outgoing ? bubble_x + rendered.content_width - 20 : bubble_x;
-  DrawChatRectangle(layer, corner_x, row_y + rendered.content_height - 20, 20,
-      20, bubble_color, 6);
+      rendered.content_height, bubble_color, bubble_radius);
   DrawChatText(layer, message->text, text_color, Font24(), bubble_x + 18,
       row_y + (rendered.content_height - rendered.text_height) / 2,
       rendered.content_width - 36, rendered.text_height, LV_TEXT_ALIGN_LEFT,
@@ -1891,7 +1898,8 @@ int ChatJumpButtonVisibleY(const RadioViewState* state) {
     return 0;
   }
   const int divider_y = state->detail_divider == nullptr
-                            ? state->config.height - 108
+                            ? state->config.height - 88 -
+                                  std::clamp(state->config.height / 32, 16, 40) - 10
                             : lv_obj_get_y(state->detail_divider);
   return divider_y - kChatJumpButtonSize - kChatJumpButtonBottomGap;
 }
@@ -1906,7 +1914,8 @@ int ChatJumpButtonHiddenY(const RadioViewState* state) {
     return 0;
   }
   const int divider_y = state->detail_divider == nullptr
-                            ? state->config.height - 108
+                            ? state->config.height - 88 -
+                                  std::clamp(state->config.height / 32, 16, 40) - 10
                             : lv_obj_get_y(state->detail_divider);
   return divider_y + kChatJumpButtonHiddenOffset;
 }
@@ -3192,17 +3201,19 @@ void SetDetailKeyboardVisible(RadioViewState* state, bool visible) {
   const int keyboard_height =
       state->config.height * kAddKeyboardHeightPercent / 100;
   const int offset = keyboard_visible ? keyboard_height : 0;
-  const int composer_top = state->config.height - 108 - offset;
+  constexpr int composer_height = 88;
+  const int bottom_gap =
+      keyboard_visible ? 8 : std::clamp(state->config.height / 32, 16, 40);
+  const int composer_top =
+      state->config.height - offset - composer_height - bottom_gap;
   lv_obj_set_y(state->detail_composer_background, composer_top);
-  lv_obj_set_y(state->detail_divider, composer_top);
-  lv_obj_set_y(state->detail_input, state->config.height - 89 - offset);
-  lv_obj_set_y(state->detail_send_button, state->config.height - 87 - offset);
+  lv_obj_set_y(state->detail_divider, composer_top - 10);
   if (state->detail_composer_action_button != nullptr) {
     lv_obj_set_y(state->detail_composer_action_button,
-        state->config.height - 87 - offset);
+        composer_top + (composer_height - 66) / 2);
   }
   const int32_t chat_height =
-      std::max<int32_t>(0, static_cast<int32_t>(composer_top) -
+      std::max<int32_t>(0, static_cast<int32_t>(composer_top) - 10 -
                                lv_obj_get_y(state->detail_chat_body));
   lv_obj_set_height(state->detail_chat_body, chat_height);
   lv_obj_update_layout(state->detail_chat_body);
@@ -3234,7 +3245,8 @@ void DetailInputEventCallback(lv_event_t* event) {
   const lv_event_code_t code = lv_event_get_code(event);
   if (code == LV_EVENT_FOCUSED || code == LV_EVENT_CLICKED) {
     SetDetailKeyboardVisible(state, true);
-  } else if (code == LV_EVENT_READY || code == LV_EVENT_CANCEL) {
+  } else if (code == LV_EVENT_READY || code == LV_EVENT_CANCEL ||
+             code == LV_EVENT_DEFOCUSED) {
     SetDetailKeyboardVisible(state, false);
   }
 }
@@ -3280,6 +3292,7 @@ void DetailComposerActionClickedEventCallback(lv_event_t* event) {
  */
 void UpdateChatComposerState(RadioViewState* state) {
   if (state == nullptr || state->detail_input == nullptr ||
+      state->detail_composer_background == nullptr ||
       state->detail_send_button == nullptr ||
       state->detail_composer_action_button == nullptr ||
       state->detail_composer_action_label == nullptr ||
@@ -3289,6 +3302,7 @@ void UpdateChatComposerState(RadioViewState* state) {
   const RadioComposerMode mode =
       GetRadioComposerMode(state, state->detail_index);
   if (mode == RadioComposerMode::kActive) {
+    lv_obj_remove_flag(state->detail_composer_background, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_state(state->detail_input, LV_STATE_DISABLED);
     lv_obj_remove_flag(state->detail_input, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(state->detail_send_button, LV_OBJ_FLAG_HIDDEN);
@@ -3298,6 +3312,7 @@ void UpdateChatComposerState(RadioViewState* state) {
 
   lv_obj_remove_state(state->detail_input, LV_STATE_FOCUSED);
   SetDetailKeyboardVisible(state, false);
+  lv_obj_add_flag(state->detail_composer_background, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_state(state->detail_input, LV_STATE_DISABLED);
   lv_obj_add_flag(state->detail_input, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(state->detail_send_button, LV_OBJ_FLAG_HIDDEN);
@@ -3411,7 +3426,13 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
   if (page == nullptr || state == nullptr) {
     return false;
   }
-  const int divider_y = state->config.height - 108;
+  const int composer_margin = std::clamp(state->config.width / 16, 16, 48);
+  const int composer_width = state->config.width - composer_margin * 2;
+  constexpr int composer_height = 88;
+  const int bottom_gap = std::clamp(state->config.height / 32, 16, 40);
+  const int composer_top =
+      state->config.height - composer_height - bottom_gap;
+  const int divider_y = composer_top - 10;
   if (!CreateChatJumpButton(page, state)) {
     return false;
   }
@@ -3421,13 +3442,14 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
   }
   lv_obj_remove_flag(background, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(background, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_size(background, state->config.width, 108);
-  lv_obj_set_pos(background, 0, divider_y);
+  lv_obj_set_size(background, composer_width, composer_height);
+  lv_obj_set_pos(background, composer_margin, composer_top);
   lv_obj_set_style_bg_color(background,
-      lv_color_hex(theme::ActiveThemeColors().surface), LV_PART_MAIN);
+      lv_color_hex(theme::ActiveThemeColors().surface_container_low),
+      LV_PART_MAIN);
   lv_obj_set_style_bg_opa(background, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_border_width(background, 0, LV_PART_MAIN);
-  lv_obj_set_style_radius(background, 0, LV_PART_MAIN);
+  lv_obj_set_style_radius(background, composer_height / 2, LV_PART_MAIN);
   lv_obj_set_style_pad_all(background, 0, LV_PART_MAIN);
   state->detail_composer_background = background;
   lv_obj_add_event_cb(background, DetailKeyboardDismissClickedEventCallback,
@@ -3438,6 +3460,8 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
     return false;
   }
   lv_obj_remove_flag(divider, LV_OBJ_FLAG_SCROLLABLE);
+  // Keep the hidden divider as the existing chat jump button position anchor.
+  lv_obj_add_flag(divider, LV_OBJ_FLAG_HIDDEN);
   lv_obj_set_size(divider, state->config.width, 1);
   lv_obj_set_pos(divider, 0, divider_y);
   lv_obj_set_style_bg_color(divider,
@@ -3447,7 +3471,7 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
   lv_obj_set_style_pad_all(divider, 0, LV_PART_MAIN);
   state->detail_divider = divider;
 
-  lv_obj_t* input = lv_textarea_create(page);
+  lv_obj_t* input = lv_textarea_create(background);
   if (input == nullptr) {
     return false;
   }
@@ -3460,24 +3484,19 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
           : hal::kRadioPayloadCapacity;
   lv_textarea_set_max_length(
       input, static_cast<uint32_t>(std::max<size_t>(1, maximum_payload_size)));
-  lv_obj_set_size(input, state->config.width - 142, kAddInputHeight);
-  lv_obj_set_pos(input, 20, state->config.height - 89);
+  lv_obj_set_size(input, composer_width - 96, kAddInputHeight);
+  lv_obj_set_pos(input, 6, (composer_height - kAddInputHeight) / 2);
   lv_textarea_set_placeholder_text(input, "Enter a message to send...");
   lv_obj_set_style_text_font(input, Font22(), LV_PART_MAIN);
   lv_obj_set_style_text_color(
       input, lv_color_hex(theme::ActiveThemeColors().on_surface), LV_PART_MAIN);
-  lv_obj_set_style_bg_color(input,
-      lv_color_hex(theme::ActiveThemeColors().surface_container_low),
-      LV_PART_MAIN);
-  lv_obj_set_style_bg_color(input,
-      lv_color_hex(theme::ActiveThemeColors().surface_container_low),
-      LV_STATE_FOCUSED);
-  lv_obj_set_style_bg_opa(input, LV_OPA_COVER, LV_PART_MAIN);
-  lv_obj_set_style_bg_opa(input, LV_OPA_COVER, LV_STATE_FOCUSED);
+  lv_obj_set_style_bg_opa(input, LV_OPA_TRANSP, LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(input, LV_OPA_TRANSP, LV_STATE_FOCUSED);
   lv_obj_set_style_border_width(input, 0, LV_PART_MAIN);
+  lv_obj_set_style_border_width(input, 0, LV_STATE_FOCUSED);
   lv_obj_set_style_radius(input, 22, LV_PART_MAIN);
-  lv_obj_set_style_pad_left(input, 20, LV_PART_MAIN);
-  lv_obj_set_style_pad_right(input, 20, LV_PART_MAIN);
+  lv_obj_set_style_pad_left(input, 14, LV_PART_MAIN);
+  lv_obj_set_style_pad_right(input, 14, LV_PART_MAIN);
   const int vertical_padding =
       (kAddInputHeight - lv_font_get_line_height(Font22())) / 2;
   lv_obj_set_style_pad_top(input, vertical_padding, LV_PART_MAIN);
@@ -3489,14 +3508,14 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
   state->detail_input = input;
   lv_obj_add_event_cb(input, DetailInputEventCallback, LV_EVENT_ALL, state);
 
-  lv_obj_t* send = lv_button_create(page);
+  lv_obj_t* send = lv_button_create(background);
   if (send == nullptr) {
     return false;
   }
   lv_obj_add_flag(send, LV_OBJ_FLAG_GESTURE_BUBBLE);
   lv_obj_remove_flag(send, LV_OBJ_FLAG_CLICK_FOCUSABLE);
   lv_obj_set_size(send, 66, 66);
-  lv_obj_set_pos(send, state->config.width - 98, state->config.height - 87);
+  lv_obj_set_pos(send, composer_width - 78, (composer_height - 66) / 2);
   lv_obj_set_style_radius(send, 33, LV_PART_MAIN);
   lv_obj_set_style_bg_color(send, lv_color_hex(kPrimaryColor), LV_PART_MAIN);
   lv_obj_set_style_bg_color(
@@ -3519,7 +3538,7 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
   lv_obj_add_flag(composer_action, LV_OBJ_FLAG_GESTURE_BUBBLE);
   lv_obj_add_flag(composer_action, LV_OBJ_FLAG_HIDDEN);
   lv_obj_set_size(composer_action, state->config.width - 96, 66);
-  lv_obj_set_pos(composer_action, 48, state->config.height - 87);
+  lv_obj_set_pos(composer_action, 48, composer_top + (composer_height - 66) / 2);
   lv_obj_set_style_radius(composer_action, 33, LV_PART_MAIN);
   lv_obj_set_style_bg_color(
       composer_action, lv_color_hex(kPrimaryColor), LV_PART_MAIN);
@@ -3670,7 +3689,10 @@ bool ShowModuleDetail(RadioViewState* state, size_t index) {
     lv_obj_set_pos(status, 170, 108);
   }
 
-  const int composer_top = state->config.height - 108;
+  constexpr int composer_height = 88;
+  const int bottom_gap = std::clamp(state->config.height / 32, 16, 40);
+  const int composer_top =
+      state->config.height - composer_height - bottom_gap;
   const int chat_top = 146;
   lv_obj_t* chat_body = lv_obj_create(page);
   if (chat_body == nullptr) {
@@ -3681,7 +3703,9 @@ bool ShowModuleDetail(RadioViewState* state, size_t index) {
     return false;
   }
   lv_obj_set_pos(chat_body, 0, chat_top);
-  lv_obj_set_size(chat_body, state->config.width, composer_top - chat_top);
+  lv_obj_set_size(chat_body, state->config.width,
+      std::max<int32_t>(0, static_cast<int32_t>(composer_top) - 10 -
+                               lv_obj_get_y(chat_body)));
   lv_obj_set_style_bg_opa(chat_body, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(chat_body, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(chat_body, 0, LV_PART_MAIN);
@@ -5315,6 +5339,7 @@ lv_obj_t* CreateHeaderIconButton(lv_obj_t* parent, const char* icon_text, int x,
   lv_obj_remove_style_all(button);
   lv_obj_set_size(button, size, size);
   lv_obj_set_pos(button, x, 0);
+  ApplyCircularIconButtonFeedback(button);
   lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, state);
   lv_obj_t* label = CreateLabel(
       button, icon_text, theme::ActiveThemeColors().on_surface, icon_font);
@@ -5338,7 +5363,7 @@ bool RenderHeader(RadioViewState* state) {
   }
   if (!state->selection_mode) {
     lv_obj_t* menu = CreateHeaderIconButton(state->header_area, icon::kMenu, 20,
-        72, &lvgl_font_material_symbols_fill_56, MenuClickedEventCallback,
+        72, &lvgl_font_material_symbols_56, MenuClickedEventCallback,
         state);
     lv_obj_t* title = CreateLabel(state->header_area, "Radio",
         theme::ActiveThemeColors().on_surface, Font36());

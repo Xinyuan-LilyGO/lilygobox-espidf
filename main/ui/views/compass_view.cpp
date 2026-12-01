@@ -16,6 +16,7 @@
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/theme/theme_provider.h"
+#include "ui/widgets/icon_button_style.h"
 #include "ui/widgets/navigation_drawer.h"
 
 namespace lilygo_box::ui {
@@ -877,8 +878,9 @@ lv_obj_t* CreateCompassView(lv_obj_t* parent, const app::AppEntry& app_entry,
   lv_obj_add_flag(menu, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_size(menu, 72, 72);
   lv_obj_set_pos(menu, 20, kHeaderTop - 2);
+  ApplyCircularIconButtonFeedback(menu);
   lv_obj_t* menu_icon = Label(menu, icon::kMenu,
-      &lvgl_font_material_symbols_fill_56, colors.on_surface);
+      &lvgl_font_material_symbols_56, colors.on_surface);
   if (!menu_icon || !AddPressCancelOnLeave(menu)) {
     lv_obj_delete(root);
     return nullptr;

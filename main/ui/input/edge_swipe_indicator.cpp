@@ -175,7 +175,7 @@ bool EnsureIndicator() {
   lv_obj_set_style_text_color(
       g_icon, lv_color_hex(colors.on_edge_swipe_indicator), LV_PART_MAIN);
   lv_obj_set_style_text_font(
-      g_icon, &lvgl_font_material_symbols_fill_32, LV_PART_MAIN);
+      g_icon, &lvgl_font_material_symbols_32, LV_PART_MAIN);
   lv_obj_set_style_text_align(g_icon, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
   lv_obj_set_style_text_opa(g_icon, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_label_set_text(g_icon, icon::kChevronRight);

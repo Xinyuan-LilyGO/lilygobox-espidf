@@ -803,4 +803,85 @@ void TDisplayP4AirDevice::RunMicrophoneCaptureTask() {
   UpdateAudioCodecOperatingMode();
 }
 
+bool TDisplayP4AirDevice::OpenAudioStream(const AudioStreamConfig& config) {
+  if (config.channels != 1 ||
+      config.bits_per_sample != kSpeakerPlaybackBitsPerSample ||
+      config.sample_rate_hz == 0) {
+    return false;
+  }
+  if (!Configure(config.sample_rate_hz, kSpeakerPlaybackChannelCount,
+                 config.bits_per_sample)) {
+    return false;
+  }
+  if (config.direction != AudioStreamDirection::kPlaybackOnly) {
+    auto input = driver_.es8390_input_codec_dev();
+    if (input == nullptr) return false;
+    esp_codec_dev_sample_info_t sample_info = {
+        .bits_per_sample = config.bits_per_sample,
+        .channel = kSpeakerPlaybackChannelCount,
+        .channel_mask = static_cast<uint16_t>(
+            ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) |
+            ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1)),
+        .sample_rate = config.sample_rate_hz,
+        .mclk_multiple = device::es8390::kMclkMultiple,
+    };
+    if (esp_codec_dev_close(input) != ESP_CODEC_DEV_OK ||
+        esp_codec_dev_open(input, &sample_info) != ESP_CODEC_DEV_OK) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void TDisplayP4AirDevice::CloseAudioStream() {
+  UpdateAudioCodecOperatingMode();
+}
+
+size_t TDisplayP4AirDevice::ReadMicPcm(int16_t* mono_samples,
+                                       size_t max_samples) {
+  if (mono_samples == nullptr || max_samples == 0 ||
+      driver_.es8390_input_codec_dev() == nullptr) {
+    return 0;
+  }
+  size_t total = 0;
+  std::array<int16_t, 512> stereo{};
+  while (total < max_samples) {
+    const size_t frames = std::min(max_samples - total, stereo.size() / 2);
+    const size_t bytes = frames * 2 * sizeof(int16_t);
+    if (esp_codec_dev_read(driver_.es8390_input_codec_dev(), stereo.data(),
+                           static_cast<int>(bytes)) != ESP_CODEC_DEV_OK) {
+      break;
+    }
+    for (size_t i = 0; i < frames; ++i) {
+      mono_samples[total + i] = stereo[i * 2];
+    }
+    total += frames;
+  }
+  return total;
+}
+
+bool TDisplayP4AirDevice::WriteSpeakerPcm(const int16_t* mono_samples,
+                                          size_t sample_count) {
+  if (mono_samples == nullptr || sample_count == 0) return false;
+  if (!SpeakerEnabled()) return true;
+  if (driver_.es8390_output_codec_dev() == nullptr) return false;
+  std::array<int16_t, 512> stereo{};
+  size_t offset = 0;
+  while (offset < sample_count) {
+    const size_t frames = std::min(sample_count - offset, stereo.size() / 2);
+    for (size_t i = 0; i < frames; ++i) {
+      const int16_t sample = mono_samples[offset + i];
+      stereo[i * 2] = sample;
+      stereo[i * 2 + 1] = sample;
+    }
+    const size_t bytes = frames * 2 * sizeof(int16_t);
+    if (esp_codec_dev_write(driver_.es8390_output_codec_dev(), stereo.data(),
+                            static_cast<int>(bytes)) != ESP_CODEC_DEV_OK) {
+      return false;
+    }
+    offset += frames;
+  }
+  return true;
+}
+
 }  // namespace lilygo_box::hal

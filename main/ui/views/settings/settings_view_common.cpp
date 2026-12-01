@@ -70,7 +70,7 @@ const lv_font_t* Font64() { return &lvgl_font_google_sans_flex_64; }
  * @return 字体指针
  */
 const lv_font_t* MaterialIconFont32() {
-  return &lvgl_font_material_symbols_fill_32;
+  return &lvgl_font_material_symbols_32;
 }
 
 /**
@@ -78,7 +78,7 @@ const lv_font_t* MaterialIconFont32() {
  * @return 字体指针
  */
 const lv_font_t* MaterialIconFont44() {
-  return &lvgl_font_material_symbols_outline_44;
+  return &lvgl_font_material_symbols_44;
 }
 
 /**
@@ -86,7 +86,7 @@ const lv_font_t* MaterialIconFont44() {
  * @return 字体指针
  */
 const lv_font_t* MaterialIconFont56() {
-  return &lvgl_font_material_symbols_outline_56;
+  return &lvgl_font_material_symbols_56;
 }
 
 /**

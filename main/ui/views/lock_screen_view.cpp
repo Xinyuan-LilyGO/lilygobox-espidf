@@ -36,7 +36,7 @@ const lv_font_t* HomeDateFont() { return &lvgl_font_lineseedkr_th_60; }
  * @return 字体指针
  */
 const lv_font_t* MaterialOutlineIconFont56() {
-  return &lvgl_font_material_symbols_outline_56;
+  return &lvgl_font_material_symbols_56;
 }
 
 /**

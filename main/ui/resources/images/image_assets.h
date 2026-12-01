@@ -5,6 +5,7 @@
 
 #include "lvgl.h"
 
+LV_IMAGE_DECLARE(agent_inner_icon_68x68);
 LV_IMAGE_DECLARE(cit_inner_icon_56x68);
 LV_IMAGE_DECLARE(camera_inner_icon_68x68);
 LV_IMAGE_DECLARE(compass_inner_icon_64x64);

@@ -83,7 +83,7 @@ NavigationDrawerConfig MakeNavigationDrawerConfig(
   config.title = title;
   config.title_font = &lvgl_font_google_sans_flex_36;
   config.item_font = &lvgl_font_google_sans_flex_28;
-  config.icon_font = &lvgl_font_material_symbols_fill_44;
+  config.icon_font = &lvgl_font_material_symbols_44;
   return config;
 }
 

@@ -499,8 +499,10 @@ bool TDisplayP4Device::WaitForPausedAudioFile() {
 bool TDisplayP4Device::UpdateAudioCodecOperatingMode() {
   using OperatingMode =
       lilygo_device_driver::TDisplayP4Driver::Es8311OperatingMode;
-  const bool playback_active = speaker_.running.load();
-  const bool capture_active = microphone_.running.load();
+  const bool playback_active =
+      speaker_.running.load() || stream_playback_active_.load();
+  const bool capture_active =
+      microphone_.running.load() || stream_capture_active_.load();
   OperatingMode mode = OperatingMode::kSleep;
   if (playback_active && capture_active) {
     mode = OperatingMode::kDuplex;
@@ -756,6 +758,73 @@ void TDisplayP4Device::RunMicrophoneCaptureTask() {
   microphone_.peak_sample.store(0);
   microphone_.running.store(false);
   UpdateAudioCodecOperatingMode();
+}
+
+bool TDisplayP4Device::OpenAudioStream(const AudioStreamConfig& config) {
+  if (config.channels != 1 ||
+      config.bits_per_sample != kSpeakerPlaybackBitsPerSample ||
+      config.sample_rate_hz == 0) {
+    return false;
+  }
+  stream_playback_active_.store(
+      config.direction != AudioStreamDirection::kCaptureOnly);
+  stream_capture_active_.store(
+      config.direction != AudioStreamDirection::kPlaybackOnly);
+  if (!Configure(config.sample_rate_hz, kSpeakerPlaybackChannelCount,
+                 config.bits_per_sample)) {
+    stream_playback_active_.store(false);
+    stream_capture_active_.store(false);
+    UpdateAudioCodecOperatingMode();
+    return false;
+  }
+  return true;
+}
+
+void TDisplayP4Device::CloseAudioStream() {
+  stream_playback_active_.store(false);
+  stream_capture_active_.store(false);
+  UpdateAudioCodecOperatingMode();
+}
+
+size_t TDisplayP4Device::ReadMicPcm(int16_t* mono_samples, size_t max_samples) {
+  if (mono_samples == nullptr || max_samples == 0 || !driver_.IsEs8311Ready()) {
+    return 0;
+  }
+  size_t total = 0;
+  std::array<int16_t, 512> stereo{};
+  while (total < max_samples) {
+    const size_t frames = std::min(max_samples - total, stereo.size() / 2);
+    const size_t bytes = frames * 2 * sizeof(int16_t);
+    if (driver_.chip().es8311->ReadI2s(stereo.data(), bytes) != bytes) break;
+    for (size_t i = 0; i < frames; ++i) {
+      mono_samples[total + i] = stereo[i * 2];
+    }
+    total += frames;
+  }
+  return total;
+}
+
+bool TDisplayP4Device::WriteSpeakerPcm(const int16_t* mono_samples,
+                                       size_t sample_count) {
+  if (mono_samples == nullptr || sample_count == 0) return false;
+  if (!SpeakerEnabled()) return true;
+  if (!driver_.IsEs8311Ready()) return false;
+  std::array<int16_t, 512> stereo{};
+  size_t offset = 0;
+  while (offset < sample_count) {
+    const size_t frames = std::min(sample_count - offset, stereo.size() / 2);
+    for (size_t i = 0; i < frames; ++i) {
+      const int16_t sample = mono_samples[offset + i];
+      stereo[i * 2] = sample;
+      stereo[i * 2 + 1] = sample;
+    }
+    const size_t bytes = frames * 2 * sizeof(int16_t);
+    if (driver_.chip().es8311->WriteI2s(stereo.data(), bytes) != bytes) {
+      return false;
+    }
+    offset += frames;
+  }
+  return true;
 }
 
 }  // namespace lilygo_box::hal

@@ -4,6 +4,14 @@
   "format": "ARGB8888",
   "images": [
     {
+      "name": "agent_inner_icon_68x68",
+      "input": "assets/icon/icon_agent.svg",
+      "output": "main/ui/resources/images/agent_inner_icon_68x68.c",
+      "width": 68,
+      "height": 68,
+      "padding": 0
+    },
+    {
       "name": "camera_inner_icon_68x68",
       "input": "assets/icon/icon_camera.svg",
       "output": "main/ui/resources/images/camera_inner_icon_68x68.c",

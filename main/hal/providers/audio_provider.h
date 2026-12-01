@@ -41,6 +41,19 @@ struct AudioFilePlaybackStatus {
   uint32_t duration_ms = 0;
 };
 
+enum class AudioStreamDirection {
+  kPlaybackOnly,
+  kCaptureOnly,
+  kDuplex,
+};
+
+struct AudioStreamConfig {
+  uint32_t sample_rate_hz = 16000;
+  uint8_t channels = 1;
+  uint8_t bits_per_sample = 16;
+  AudioStreamDirection direction = AudioStreamDirection::kDuplex;
+};
+
 class AudioProvider {
  public:
   virtual ~AudioProvider() = default;
@@ -183,6 +196,35 @@ class AudioProvider {
    * @return 读取成功返回 true，否则返回 false
    */
   virtual bool ReadMicrophoneStatus(MicrophoneStatus* status) = 0;
+
+  /**
+   * @brief 以指定采样率与方向打开实时流式 PCM 通道
+   * @param config 音频流配置（逻辑单声道 16-bit PCM）
+   * @return 打开成功返回 true，硬件忙或不支持返回 false
+   */
+  virtual bool OpenAudioStream(const AudioStreamConfig& config) = 0;
+
+  /**
+   * @brief 关闭当前实时流式 PCM 通道并复位相关硬件状态
+   */
+  virtual void CloseAudioStream() = 0;
+
+  /**
+   * @brief 读取单声道 16-bit 麦克风 PCM 采样数据
+   * @param mono_samples 输出缓冲区
+   * @param max_samples 最多读取的样本数
+   * @return 实际读取到的单声道样本数
+   */
+  virtual size_t ReadMicPcm(int16_t* mono_samples, size_t max_samples) = 0;
+
+  /**
+   * @brief 写入单声道 16-bit 扬声器 PCM 采样数据
+   * @param mono_samples 输入样本缓冲区
+   * @param sample_count 写入样本数
+   * @return 写入成功（含静音丢弃）返回 true，否则返回 false
+   */
+  virtual bool WriteSpeakerPcm(const int16_t* mono_samples,
+                               size_t sample_count) = 0;
 
  private:
   std::mutex speaker_setting_mutex_;

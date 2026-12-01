@@ -4,16 +4,21 @@
 #include "app/app_connection.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <new>
 
+#include "app/agent_chat.h"
 #include "app/connection_tls.h"
 #include "app/device_control.h"
 #include "app/device_identity.h"
 #include "app/firmware_update_manager.h"
 #include "app/storage/connection_storage.h"
 #include "app/storage/display_storage.h"
+#include "app/voice_bridge.h"
 #include "base/logger.h"
 #include "base/task.h"
 #include "cJSON.h"
@@ -83,6 +88,7 @@ uint32_t g_next_session_id = 0;
 uint32_t g_local_update_session_id = 0;
 DeviceControlState g_control_state;
 int g_active_fd = -1;
+httpd_handle_t g_active_server = nullptr;
 int g_pending_fd = -1;
 int64_t g_selection_until = 0;
 // 仅保存本次运行的主动断开状态，不删除凭证或改变已保存的自动连接设置。
@@ -221,6 +227,8 @@ void ResetSession(AppSession& session) {
   if (session.fd < 0) return;
   if (session.fd == g_active_fd) {
     g_active_fd = -1;
+    g_active_server = nullptr;
+    ClearAgentChat();
     g_status.connected = false;
     if (g_pending_fd < 0) g_status.client_name[0] = '\0';
     g_selection_until = 0;
@@ -391,6 +399,119 @@ esp_err_t SendMessage(httpd_req_t* request, cJSON* message) {
   return result;
 }
 
+struct AgentChatSendJob {
+  uint32_t session_id;
+  uint32_t request_id;
+  char scope[sizeof(AgentChatInfo::scope)];
+  char text[kAgentChatTextBytes + 1];
+};
+
+/**
+ * @brief 从 HTTP 服务线程向指定套接字发送 JSON，调用后释放消息对象
+ * @param server 当前 HTTPS 服务句柄
+ * @param fd 目标 WebSocket 的套接字
+ * @param message 调用方移交的 JSON 对象，允许为空
+ * @return ESP_OK 或序列化、发送错误码
+ */
+esp_err_t SendServerMessage(httpd_handle_t server, int fd, cJSON* message) {
+  if (message == nullptr) return ESP_ERR_NO_MEM;
+  char* payload = cJSON_PrintUnformatted(message);
+  cJSON_Delete(message);
+  if (payload == nullptr) return ESP_ERR_NO_MEM;
+  httpd_ws_frame_t frame = {};
+  frame.type = HTTPD_WS_TYPE_TEXT;
+  frame.payload = reinterpret_cast<uint8_t*>(payload);
+  frame.len = std::strlen(payload);
+  const auto result = httpd_ws_send_frame_async(server, fd, &frame);
+  cJSON_free(payload);
+  return result;
+}
+
+// 在 HTTP 服务线程接管发送任务，并重新确认连接和聊天会话仍然有效。
+void SendAgentChatOnServer(void* context) {
+  std::unique_ptr<AgentChatSendJob> job(static_cast<AgentChatSendJob*>(context));
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const auto* session = FindSession(g_active_fd);
+  if (g_active_server == nullptr || !g_status.connected || session == nullptr ||
+      session->session_id != job->session_id || session->close_requested) {
+    return;
+  }
+  const auto info = ReadAgentChatInfo();
+  if (!info.can_send || std::strcmp(info.scope, job->scope) != 0) {
+    SetAgentChatSendResult(job->request_id, false);
+    return;
+  }
+  cJSON* message = Message("agent.chat.send");
+  if (message == nullptr) {
+    SetAgentChatSendResult(job->request_id, false);
+    return;
+  }
+  cJSON_AddNumberToObject(message, "requestId", job->request_id);
+  cJSON_AddStringToObject(message, "scope", job->scope);
+  cJSON_AddStringToObject(message, "text", job->text);
+  if (SendServerMessage(g_active_server, session->fd, message) != ESP_OK) {
+    SetAgentChatSendResult(job->request_id, false);
+  }
+}
+
+struct VoiceActionSendJob {
+  uint32_t session_id;
+  char action[32];
+};
+
+/**
+ * @brief 在 HTTP 服务线程向原会话发送语音控制事件，避免重连后发送给新会话
+ * @param context 入队时移交的 VoiceActionSendJob，执行完自动释放
+ */
+void SendVoiceActionOnServer(void* context) {
+  std::unique_ptr<VoiceActionSendJob> job(static_cast<VoiceActionSendJob*>(context));
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const auto* session = FindSession(g_active_fd);
+  if (g_active_server == nullptr || !g_status.connected || session == nullptr ||
+      session->session_id != job->session_id || session->close_requested) {
+    return;
+  }
+  cJSON* message = Message("voice.action");
+  if (message == nullptr) return;
+  if (cJSON_AddStringToObject(message, "action", job->action) == nullptr) {
+    cJSON_Delete(message);
+    return;
+  }
+  const auto result = SendServerMessage(g_active_server, session->fd, message);
+  if (result != ESP_OK) {
+    LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
+        "Voice action send failed: %s\n", esp_err_to_name(result));
+  }
+}
+
+/**
+ * @brief 将板端语音操作排入控制连接所在的 HTTP 服务线程
+ * @param action 非空、以 NUL 结尾的协议操作名，最多 31 字节
+ * @return 成功入队返回 true，不代表桌面端已执行操作
+ */
+bool QueueVoiceAction(const char* action) {
+  if (action == nullptr || action[0] == '\0' ||
+      std::strlen(action) >= sizeof(VoiceActionSendJob::action)) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const auto* session = FindSession(g_active_fd);
+  if (g_active_server == nullptr || !g_status.connected || session == nullptr ||
+      session->close_requested) {
+    return false;
+  }
+  auto job = std::unique_ptr<VoiceActionSendJob>(new (std::nothrow)
+      VoiceActionSendJob{.session_id = session->session_id, .action = {}});
+  if (job == nullptr) return false;
+  std::strcpy(job->action, action);
+  if (httpd_queue_work(g_active_server, SendVoiceActionOnServer, job.get()) !=
+      ESP_OK) {
+    return false;
+  }
+  job.release();
+  return true;
+}
+
 /**
  * @brief 在 HTTP 服务线程发送主动断开通知，再关闭套接字
  * @param context HTTP 服务句柄，生命周期由连接任务负责
@@ -499,10 +620,14 @@ void SendFirmwareUpdateStatus(void* context) {
  * @param fd 已关闭会话对应的文件描述符
  */
 void SocketClosed(httpd_handle_t, int fd) {
+  bool active_closed = false;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
+    if (fd == g_active_fd) active_closed = true;
     if (auto* session = FindSession(fd)) ResetSession(*session);
   }
+  VoiceBridge::Instance().OnAudioDisconnect(fd);
+  if (active_closed) VoiceBridge::Instance().OnControlDisconnect();
   close(fd);
 }
 
@@ -537,7 +662,8 @@ void AddControlState(cJSON* reply) {
   cJSON_AddNumberToObject(state, "hapticStrength", source.haptic_strength);
   if (g_wifi != nullptr) {
     hal::WifiStatus wifi_status;
-    if (g_wifi->ReadWifiStatus(&wifi_status) && wifi_status.got_ip) {
+    if (g_wifi->ReadWifiStatus(&wifi_status) && wifi_status.got_ip &&
+        wifi_status.rssi >= -127 && wifi_status.rssi <= 0) {
       cJSON_AddNumberToObject(state, "wifiRssi", wifi_status.rssi);
     }
   }
@@ -886,6 +1012,7 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
       if (fd == g_active_fd) {
         reply = Message("ready");
         AddDeviceInfo(reply);
+        cJSON_AddNumberToObject(reply, "agentChatVersion", 1);
         AddControlState(reply);
         const size_t index = CredentialIndex(session->credential_id);
         if (index == g_preferences.count) {
@@ -897,6 +1024,7 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
           cJSON_AddStringToObject(
               reply, "pairingToken", g_preferences.clients[index].token);
         ready_reply = true;
+        VoiceBridge::Instance().SetControlConnected(true);
       } else if (g_active_fd >= 0) {
         reply = Message("busy");
         rejected = true;
@@ -953,6 +1081,53 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
         cJSON_AddStringToObject(reply, "error", error);
         AddControlState(reply);
       }
+    } else if (std::strncmp(type, "agent.chat.", 11) == 0 &&
+               fd == g_active_fd && g_status.connected) {
+      if (std::strcmp(type, "agent.chat.begin") == 0) {
+        BeginAgentChat(StringField(input, "scope"), StringField(input, "title"),
+            cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(input, "canSend")));
+      } else if (std::strcmp(type, "agent.chat.entry") == 0) {
+        AppendAgentChatMessage(
+            cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(input, "outgoing")),
+            StringField(input, "text"), StringField(input, "error"));
+      } else if (std::strcmp(type, "agent.chat.end") == 0) {
+        PublishAgentChat();
+      } else if (std::strcmp(type, "agent.chat.result") == 0) {
+        const auto* id = cJSON_GetObjectItemCaseSensitive(input, "requestId");
+        if (cJSON_IsNumber(id) && id->valueint > 0) {
+          SetAgentChatSendResult(static_cast<uint32_t>(id->valueint),
+              cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(input, "ok")));
+        }
+      }
+    } else if (std::strcmp(type, "voice.session.start") == 0 &&
+               fd == g_active_fd && g_status.connected) {
+      const cJSON* agent_name =
+          cJSON_GetObjectItemCaseSensitive(input, "agentName");
+      const cJSON* state = cJSON_GetObjectItemCaseSensitive(input, "state");
+      const char* err = VoiceBridge::Instance().StartSession(
+          cJSON_IsString(agent_name) ? agent_name->valuestring : nullptr,
+          cJSON_IsString(state) ? state->valuestring : nullptr);
+      reply = Message("voice.session.ack");
+      cJSON_AddBoolToObject(reply, "ok", err == nullptr);
+      if (err != nullptr) cJSON_AddStringToObject(reply, "error", err);
+    } else if (std::strcmp(type, "voice.session.stop") == 0 &&
+               fd == g_active_fd && g_status.connected) {
+      VoiceBridge::Instance().StopSession();
+      reply = Message("voice.session.ack");
+      cJSON_AddBoolToObject(reply, "ok", true);
+    } else if (std::strcmp(type, "voice.state") == 0 && fd == g_active_fd &&
+               g_status.connected) {
+      const cJSON* state = cJSON_GetObjectItemCaseSensitive(input, "state");
+      const cJSON* agent_name =
+          cJSON_GetObjectItemCaseSensitive(input, "agentName");
+      const cJSON* subtitle =
+          cJSON_GetObjectItemCaseSensitive(input, "subtitle");
+      const cJSON* mic_mode = cJSON_GetObjectItemCaseSensitive(input, "micMode");
+      VoiceBridge::Instance().UpdateState(
+          cJSON_IsString(state) ? state->valuestring : nullptr,
+          cJSON_IsString(agent_name) ? agent_name->valuestring : nullptr,
+          cJSON_IsString(subtitle) ? subtitle->valuestring : nullptr,
+          cJSON_IsString(mic_mode) ? mic_mode->valuestring : nullptr);
     } else {
       cJSON_Delete(input);
       return ESP_FAIL;
@@ -961,7 +1136,8 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
     if (rejected) session->close_requested = true;
   }
   cJSON_Delete(input);
-  const esp_err_t result = SendMessage(request, reply);
+  const esp_err_t result =
+      reply == nullptr ? ESP_OK : SendMessage(request, reply);
   if (result == ESP_OK && ready_reply) {
     std::lock_guard<std::mutex> lock(g_mutex);
     auto* session = FindSession(fd);
@@ -970,6 +1146,7 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
         LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
             "Connected: client=%s\n", session->name);
       g_status.connected = true;
+      g_active_server = request->handle;
       session->new_pairing = false;
     }
   }
@@ -1073,6 +1250,38 @@ void ConnectionTask(void*) {
           if (httpd_register_uri_handler(server, &endpoint) != ESP_OK) {
             httpd_ssl_stop(server);
             server = nullptr;
+          } else {
+            VoiceBridge::Instance().SetActionSender(QueueVoiceAction);
+            httpd_uri_t audio_endpoint = {};
+            audio_endpoint.uri = "/api/v1/audio";
+            audio_endpoint.method = HTTP_GET;
+            audio_endpoint.is_websocket = true;
+            audio_endpoint.handler = [](httpd_req_t* req) -> esp_err_t {
+              if (req->method == HTTP_GET) {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                if (g_active_fd < 0 || !g_status.connected) return ESP_FAIL;
+                VoiceBridge::Instance().AttachAudioSocket(
+                    req->handle, httpd_req_to_sockfd(req));
+                return ESP_OK;
+              }
+              httpd_ws_frame_t frame = {};
+              if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK) {
+                return ESP_FAIL;
+              }
+              if (frame.len == 0) return ESP_OK;
+              if (frame.len > 4096) return ESP_FAIL;
+              std::array<uint8_t, 4096> buf{};
+              frame.payload = buf.data();
+              if (httpd_ws_recv_frame(req, &frame, frame.len) != ESP_OK) {
+                return ESP_FAIL;
+              }
+              if (frame.type == HTTPD_WS_TYPE_BINARY) {
+                VoiceBridge::Instance().OnAudioBinaryFrame(
+                    httpd_req_to_sockfd(req), buf.data(), frame.len);
+              }
+              return ESP_OK;
+            };
+            httpd_register_uri_handler(server, &audio_endpoint);
           }
         } else if (result == ESP_ERR_HTTPD_TASK) {
           // SDK 在任务创建失败时没有输出原因，仅补充这一条缺失的错误。
@@ -1239,6 +1448,33 @@ AppConnectionStatus ReadAppConnectionStatus() {
   status.discovering =
       status.service_ready && status.auto_connect && g_active_fd < 0;
   return status;
+}
+
+bool SendAgentChatText(uint32_t request_id, const char* scope,
+                       const char* text) {
+  if (scope == nullptr || text == nullptr || scope[0] == '\0' ||
+      text[0] == '\0' || std::strlen(scope) >= sizeof(AgentChatInfo::scope) ||
+      std::strlen(text) > kAgentChatTextBytes) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const auto* session = FindSession(g_active_fd);
+  if (g_active_server == nullptr || !g_status.connected || session == nullptr ||
+      session->close_requested) {
+    return false;
+  }
+  auto job = std::unique_ptr<AgentChatSendJob>(new (std::nothrow)
+      AgentChatSendJob{.session_id = session->session_id,
+                       .request_id = request_id, .scope = {}, .text = {}});
+  if (job == nullptr) return false;
+  std::strcpy(job->scope, scope);
+  std::strcpy(job->text, text);
+  if (httpd_queue_work(g_active_server, SendAgentChatOnServer, job.get()) !=
+      ESP_OK) {
+    return false;
+  }
+  job.release();
+  return true;
 }
 
 /**

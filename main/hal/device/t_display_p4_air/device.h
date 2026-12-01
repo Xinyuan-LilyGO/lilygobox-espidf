@@ -258,6 +258,15 @@ class TDisplayP4AirDevice final : public ScreenProvider,
    */
   bool ReadMicrophoneStatus(MicrophoneStatus* status) override;
 
+  bool OpenAudioStream(const AudioStreamConfig& config) override;
+
+  void CloseAudioStream() override;
+
+  size_t ReadMicPcm(int16_t* mono_samples, size_t max_samples) override;
+
+  bool WriteSpeakerPcm(const int16_t* mono_samples,
+                       size_t sample_count) override;
+
   /**
    * @brief 在后台启动摄像头预览并更新内部帧缓冲区
    * @return 启动请求成功提交返回 true，否则返回 false

@@ -198,7 +198,7 @@ PromptDialogConfig SystemPromptConfig(int width, int height) {
  * @return 字体指针
  */
 const lv_font_t* MaterialOutlineIconFont56() {
-  return &lvgl_font_material_symbols_outline_56;
+  return &lvgl_font_material_symbols_56;
 }
 
 /**
@@ -206,7 +206,7 @@ const lv_font_t* MaterialOutlineIconFont56() {
  * @return 字体指针
  */
 const lv_font_t* MaterialFillIconFont32() {
-  return &lvgl_font_material_symbols_fill_32;
+  return &lvgl_font_material_symbols_32;
 }
 
 /**
@@ -780,6 +780,18 @@ lv_obj_t* CreateLabel(lv_obj_t* parent, const char* text, lv_color_t color) {
  * @return 图标样式
  */
 IconStyle GetIconStyle(const app::AppEntry& app_entry) {
+  if (IsId(app_entry.id, "agent")) {
+    return {
+        .symbol = nullptr,
+        .image = &agent_inner_icon_68x68,
+        .shell_color = 0x4D6BFE,
+        .surface_color = 0x99AEFF,
+        .pressed_shell_color = 0x3A54CC,
+        .image_offset_x = 0,
+        .image_offset_y = 0,
+    };
+  }
+
   if (IsId(app_entry.id, "cit")) {
     return {
         .symbol = nullptr,

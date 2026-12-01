@@ -283,6 +283,15 @@ class TDisplayP4Device final : public ScreenProvider,
    */
   bool ReadMicrophoneStatus(MicrophoneStatus* status) override;
 
+  bool OpenAudioStream(const AudioStreamConfig& config) override;
+
+  void CloseAudioStream() override;
+
+  size_t ReadMicPcm(int16_t* mono_samples, size_t max_samples) override;
+
+  bool WriteSpeakerPcm(const int16_t* mono_samples,
+                       size_t sample_count) override;
+
   /**
    * @brief 在后台启动摄像头预览并更新内部帧缓冲区
    * @return 启动请求成功提交返回 true，否则返回 false
@@ -1834,6 +1843,9 @@ class TDisplayP4Device final : public ScreenProvider,
   HapticState haptic_;
   // 麦克风采样状态，供 UI 和后台采样任务共享
   MicrophoneState microphone_;
+  // AI 语音流式音频占用的编解码器方向状态
+  std::atomic<bool> stream_playback_active_{false};
+  std::atomic<bool> stream_capture_active_{false};
   // 摄像头预览状态，供 UI 和后台预览任务共享
   CameraPreviewState camera_preview_;
 #if !defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2)

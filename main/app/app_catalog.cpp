@@ -12,6 +12,7 @@ constexpr AppEntry kHomeAppEntries[] = {
     {.id = "music", .title = "Music", .subtitle = "Audio UI placeholder"},
     {.id = "files", .title = "Files", .subtitle = "File manager"},
     {.id = "compass", .title = "Compass", .subtitle = "Compass navigation"},
+    {.id = "agent", .title = "Agent", .subtitle = "Agent chat"},
 };
 
 constexpr AppEntry kDockAppEntries[] = {

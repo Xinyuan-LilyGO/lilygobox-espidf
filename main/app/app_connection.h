@@ -55,6 +55,16 @@ bool InitializeAppConnection(hal::WifiProvider* wifi,
 AppConnectionStatus ReadAppConnectionStatus();
 
 /**
+ * @brief 将板端输入的文本排入 HTTP 服务线程，发给当前连接的桌面端
+ * @param request_id 用于匹配异步回执，本次待确认请求使用 1 到 INT32_MAX 内的唯一编号
+ * @param scope 当前聊天快照的会话标识，非空，以 NUL 结尾，最多 95 字节
+ * @param text 非空 UTF-8 正文，以 NUL 结尾，最多 kAgentChatTextBytes 字节
+ * @return 成功入队返回 true，不代表桌面端已受理；使用 ReadAgentChatSendResult 查询结果
+ */
+bool SendAgentChatText(uint32_t request_id, const char* scope,
+                       const char* text);
+
+/**
  * @brief 保存自动连接偏好，网络未就绪时等待；关闭时断开会话但保留授权
  * @param enabled 是否允许发现和建立连接
  * @return 配置持久化成功返回 true，保存失败返回 false

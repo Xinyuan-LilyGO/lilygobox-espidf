@@ -117,7 +117,7 @@ bool VolumeOverlay::Create(lv_obj_t* parent) {
   }
   lv_obj_add_flag(icon_label_, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_text_font(
-      icon_label_, &lvgl_font_material_symbols_fill_56, LV_PART_MAIN);
+      icon_label_, &lvgl_font_material_symbols_56, LV_PART_MAIN);
   lv_obj_set_style_text_align(icon_label_, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
   lv_obj_add_event_cb(icon_label_, IconEventCallback, LV_EVENT_CLICKED, this);
   input_monitor_timer_ =
