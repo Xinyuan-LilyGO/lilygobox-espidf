@@ -61,15 +61,24 @@ class VoiceBridge {
   bool RequestAction(const char* action);
   VoiceBridgeSnapshot ReadSnapshot() const;
 
+  struct PsramStreamBuffer {
+    StreamBufferHandle_t handle = nullptr;
+    StaticStreamBuffer_t* control = nullptr;
+    uint8_t* storage = nullptr;
+  };
+
  private:
   VoiceBridge() = default;
 
   static void UplinkTaskEntry(void* context);
   static void DownlinkTaskEntry(void* context);
   static void AfeFetchTaskEntry(void* context);
+  static void WsSendTaskEntry(void* context);
   void RunUplinkLoop();
   void RunDownlinkLoop();
   void RunAfeFetchLoop();
+  void RunWsSendLoop();
+  void PushUplinkPcm(const int16_t* samples, size_t sample_count);
   bool InitAfe();
   void DestroyAfe();
 
@@ -79,14 +88,16 @@ class VoiceBridge {
   SendActionFn action_sender_;
   httpd_handle_t server_ = nullptr;
   int audio_fd_ = -1;
-  StreamBufferHandle_t downlink_stream_ = nullptr;
-  StreamBufferHandle_t ref_stream_ = nullptr;
+  PsramStreamBuffer uplink_stream_;
+  PsramStreamBuffer downlink_stream_;
+  PsramStreamBuffer ref_stream_;
   const esp_afe_sr_iface_t* afe_handle_ = nullptr;
   esp_afe_sr_data_t* afe_data_ = nullptr;
   std::atomic<bool> running_{false};
   std::atomic<bool> uplink_done_{true};
   std::atomic<bool> downlink_done_{true};
   std::atomic<bool> afe_fetch_done_{true};
+  std::atomic<bool> ws_send_done_{true};
   VoiceBridgeSnapshot snapshot_;
 };
 

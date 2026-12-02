@@ -109,3 +109,12 @@ WLAN 扫描快照和设置页状态使用 PSRAM，普通 UI 分配在内部堆�
   - **语音任务栈放 PSRAM 且安全退出**：`ai_afe_fetch` / `ai_uplink` / `ai_downlink` 使用 `tasks::CreateDetached(..., StackRegion::kPsram)`，`StopSession()` 必须等待任务全部退出后再调用 `DestroyAfe()`，避免内部 SRAM 不足或提前销毁崩溃。
   - **保证 `wss://` TLS 发送**：`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096` 配合关闭 `CONFIG_MBEDTLS_HARDWARE_AES` / `CONFIG_MBEDTLS_HARDWARE_GCM`（改走 PSRAM 软件 AES/GCM），防止 `esp-sr` 启用后 `esp-aes` 因内部 DMA 描述符空间不足而发送失败。
   - **避免双层回声消除**：板子麦 + 板子扬声器组合下，桌面端会跳过本地 WebRTC AEC3，仅由 P4 侧做一次 AEC，保证 100% 音量外放时仍可正常语音打断。
+  - **解耦 `fetch()` 与 TLS WebSocket 发送**：`esp_https_server` 下的 `httpd_ws_send_frame_async()` 会同步执行 mbedTLS 加密与 TCP 发送，不能在 `RunAfeFetchLoop()` 里直接调用；必须经 PSRAM `uplink_stream_` 解耦给独立的 `ai_ws_send` 任务，并保持任务优先级 `ai_downlink (7) > afe_se / ai_afe_fetch (6) > ai_uplink (5) > ai_ws_send (4)` 与 `afe_ringbuf_size = 16`。
+  - **防止 `StreamBuffer` 溢出导致 16-bit PCM 字节错位**：FreeRTOS `StreamBuffer(N)` 实际可用容量为 `N - 1`（奇数），溢出时部分写入会破坏偶数对齐并造成满量程雪花音。`OnAudioBinaryFrame()` 必须按偶数对齐且空间不足时整帧丢弃，禁止部分写入；同时将 `downlink_stream_` 扩至 96 KB，并在缓冲空时非阻塞补写 10 ms 静音帧避免 I2S DMA 欠载。
+  - **绕开 `vStreamBufferDeleteWithCaps` 释放崩溃**：ESP-IDF v5.5.4 的 `vStreamBufferGenericDeleteWithCaps` 对 `StaticStreamBuffer_t` 误调用 `vSemaphoreDelete` 后再 `heap_caps_free`，退出会话时会触发 `tlsf_free: block already marked as free`。改用 `PsramStreamBuffer` 手动 `heap_caps_malloc` + `xStreamBufferCreateStatic` + `vStreamBufferDelete` + `heap_caps_free`。
+  - **全双工互斥锁分离**：`t_display_p4/v2/audio.cpp` 的 `CodecWrite` 与 `CodecRead` 须使用独立互斥锁（仅配置/切模式时同时加锁），防止读写互相阻塞。
+
+## 远程摄像头抓拍（`/api/v1/camera/snapshot`）
+
+- **原生帧抓拍**：通过 `CameraProvider::GetCameraRawFrameInfo` / `CopyCameraRawFrame` 直接读取经 ISP 管线处理后的原生传感器图像（1280×720），由 `esp_new_jpeg` 在 PSRAM 编码返回，不走屏幕截屏，避免上下及边缘黑边。
+- **共用 ISP 预热丢帧**：冷启动预览时由底层统一丢弃 `camera_utils::kWarmupFrameCount = 30` 帧预热帧（本地相机软件与远程抓拍共用），待 ISP 自动白平衡/曝光收敛后再输出；抓拍等待 `sequence >= 1`（轮询间隔 `20 ms`）。

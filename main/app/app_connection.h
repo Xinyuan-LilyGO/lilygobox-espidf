@@ -10,6 +10,7 @@
 namespace lilygo_box::hal {
 class WifiProvider;
 class DeviceInfoProvider;
+class CameraProvider;
 }
 
 namespace lilygo_box::app {
@@ -46,7 +47,8 @@ struct AuthorizedApps {
  * @return 服务任务创建成功返回 true
  */
 bool InitializeAppConnection(hal::WifiProvider* wifi,
-                             hal::DeviceInfoProvider* device_info = nullptr);
+                             hal::DeviceInfoProvider* device_info = nullptr,
+                             hal::CameraProvider* camera = nullptr);
 
 /**
  * @brief 在状态锁保护下读取连接状态，供 UI 线程刷新

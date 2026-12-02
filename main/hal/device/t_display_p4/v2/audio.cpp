@@ -42,7 +42,8 @@ constexpr int kMicrophonePeakFullScale = 4000;
 constexpr int kMicrophoneLevelRiseDivisor = 4;
 constexpr int kMicrophoneLevelFallDivisor = 8;
 std::atomic<int> g_speaker_volume_percent{100};
-std::recursive_mutex g_codec_mutex;
+std::recursive_mutex g_output_codec_mutex;
+std::recursive_mutex g_input_codec_mutex;
 /**
  * @brief 将 PCM 数据写入 ES8389，驱动返回成功时表示整块数据已提交
  * @param data PCM 数据地址
@@ -50,7 +51,7 @@ std::recursive_mutex g_codec_mutex;
  * @return 音频句柄有效且写入成功时返回 true
  */
 bool CodecWrite(const void* data, size_t size) {
-  std::lock_guard<std::recursive_mutex> lock(g_codec_mutex);
+  std::lock_guard<std::recursive_mutex> lock(g_output_codec_mutex);
   auto& driver = lilygo_device_driver::TDisplayP4Driver::GetInstance();
   return driver.es8389_output_codec_dev() != nullptr &&
          esp_codec_dev_write(driver.es8389_output_codec_dev(),
@@ -64,7 +65,7 @@ bool CodecWrite(const void* data, size_t size) {
  * @return 成功时返回完整数据长度，失败时返回 0
  */
 size_t CodecRead(void* data, size_t size) {
-  std::lock_guard<std::recursive_mutex> lock(g_codec_mutex);
+  std::lock_guard<std::recursive_mutex> lock(g_input_codec_mutex);
   auto& driver = lilygo_device_driver::TDisplayP4Driver::GetInstance();
   if (driver.es8389_input_codec_dev() == nullptr ||
       esp_codec_dev_read(driver.es8389_input_codec_dev(), data,
@@ -227,7 +228,7 @@ bool TDisplayP4Device::StopSpeakerToneLoop() {
 }
 
 bool TDisplayP4Device::SetSpeakerVolumePercent(int percent) {
-  std::lock_guard<std::recursive_mutex> lock(g_codec_mutex);
+  std::lock_guard<std::recursive_mutex> lock(g_output_codec_mutex);
   if (!driver_.IsEs8389Ready() && !driver_.InitEs8389()) {
     LogMessage(LogLevel::kWarning, __FILE__, __LINE__, "Es8389 init failed\n");
     return false;
@@ -553,7 +554,8 @@ bool TDisplayP4Device::WaitForPausedAudioFile() {
 }
 
 bool TDisplayP4Device::UpdateAudioCodecOperatingMode() {
-  std::lock_guard<std::recursive_mutex> lock(g_codec_mutex);
+  std::scoped_lock<std::recursive_mutex, std::recursive_mutex> lock(
+      g_output_codec_mutex, g_input_codec_mutex);
   using OperatingMode =
       lilygo_device_driver::TDisplayP4Driver::Es8389OperatingMode;
   if (!driver_.IsEs8389Ready() && !driver_.InitEs8389()) {
@@ -581,7 +583,8 @@ bool TDisplayP4Device::UpdateAudioCodecOperatingMode() {
 
 bool TDisplayP4Device::Configure(
     uint32_t sample_rate_hz, uint8_t channel_count, uint8_t bits_per_sample) {
-  std::lock_guard<std::recursive_mutex> lock(g_codec_mutex);
+  std::scoped_lock<std::recursive_mutex, std::recursive_mutex> lock(
+      g_output_codec_mutex, g_input_codec_mutex);
   if ((channel_count != 1 && channel_count != 2) ||
       bits_per_sample != kSpeakerPlaybackBitsPerSample || sample_rate_hz == 0) {
     return false;

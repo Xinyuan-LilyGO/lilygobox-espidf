@@ -692,7 +692,8 @@ bool Application::Init() {
         "Initialize network monitor failed\n");
   }
   if (!app::InitializeAppConnection(device_provider_context_.wifi,
-                                    device_provider_context_.device_info)) {
+                                    device_provider_context_.device_info,
+                                    device_provider_context_.camera)) {
     LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
         "Initialize app connection failed\n");
   }

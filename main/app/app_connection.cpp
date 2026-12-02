@@ -10,8 +10,10 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <vector>
 
 #include "app/agent_chat.h"
+#include "app/camera_snapshot.h"
 #include "app/connection_tls.h"
 #include "app/device_control.h"
 #include "app/device_identity.h"
@@ -55,6 +57,7 @@ constexpr char kModel[] = "T-Display-P4";
 std::mutex g_mutex;
 AppConnectionStatus g_status;
 hal::WifiProvider* g_wifi = nullptr;
+hal::CameraProvider* g_camera = nullptr;
 bool g_initialized = false;
 ConnectionPreferences g_preferences;
 constexpr size_t kSessionCapacity = kAppCredentialCapacity + 1;
@@ -1282,6 +1285,57 @@ void ConnectionTask(void*) {
               return ESP_OK;
             };
             httpd_register_uri_handler(server, &audio_endpoint);
+            httpd_uri_t snapshot_endpoint = {};
+            snapshot_endpoint.uri = "/api/v1/camera/snapshot";
+            snapshot_endpoint.method = HTTP_GET;
+            snapshot_endpoint.is_websocket = false;
+            snapshot_endpoint.handler = [](httpd_req_t* req) -> esp_err_t {
+              hal::CameraProvider* camera = nullptr;
+              bool connected = false;
+              {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                camera = g_camera;
+                connected = g_status.connected && g_active_fd >= 0;
+              }
+              if (!connected) {
+                httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Not connected");
+                return ESP_OK;
+              }
+              if (camera == nullptr) {
+                httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                    "Camera unavailable");
+                return ESP_OK;
+              }
+              const TickType_t snap_start = xTaskGetTickCount();
+              std::vector<uint8_t> jpeg;
+              uint32_t width = 0;
+              uint32_t height = 0;
+              if (!CaptureCameraSnapshotJpeg(camera, &jpeg, &width, &height) ||
+                  jpeg.empty()) {
+                httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                    "Snapshot failed");
+                return ESP_OK;
+              }
+              char width_hdr[16] = {};
+              char height_hdr[16] = {};
+              std::snprintf(width_hdr, sizeof(width_hdr), "%lu",
+                            static_cast<unsigned long>(width));
+              std::snprintf(height_hdr, sizeof(height_hdr), "%lu",
+                            static_cast<unsigned long>(height));
+              httpd_resp_set_type(req, "image/jpeg");
+              httpd_resp_set_hdr(req, "X-Image-Width", width_hdr);
+              httpd_resp_set_hdr(req, "X-Image-Height", height_hdr);
+              httpd_resp_send(req, reinterpret_cast<const char*>(jpeg.data()),
+                              static_cast<ssize_t>(jpeg.size()));
+              LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
+                  "Camera snapshot %lux%lu jpeg=%zuB total=%lums\n",
+                  static_cast<unsigned long>(width),
+                  static_cast<unsigned long>(height), jpeg.size(),
+                  static_cast<unsigned long>(
+                      pdTICKS_TO_MS(xTaskGetTickCount() - snap_start)));
+              return ESP_OK;
+            };
+            httpd_register_uri_handler(server, &snapshot_endpoint);
           }
         } else if (result == ESP_ERR_HTTPD_TASK) {
           // SDK 在任务创建失败时没有输出原因，仅补充这一条缺失的错误。
@@ -1408,7 +1462,8 @@ void ConnectionTask(void*) {
  * @return 服务任务创建成功返回 true
  */
 bool InitializeAppConnection(hal::WifiProvider* wifi,
-                             hal::DeviceInfoProvider* device_info) {
+                             hal::DeviceInfoProvider* device_info,
+                             hal::CameraProvider* camera) {
   hal::DeviceInfo info;
   if (device_info != nullptr && device_info->ReadDeviceInfo(&info) &&
       info.device_model_version != nullptr) {
@@ -1420,6 +1475,7 @@ bool InitializeAppConnection(hal::WifiProvider* wifi,
 
   if (wifi == nullptr) return false;
   std::lock_guard<std::mutex> lock(g_mutex);
+  g_camera = camera;
   if (g_initialized) return true;
   uint8_t mac[6] = {};
   if (esp_efuse_mac_get_default(mac) != ESP_OK) return false;

@@ -332,6 +332,11 @@ class TDisplayP4Device final : public ScreenProvider,
   bool CopyCameraPreviewFrame(uint8_t* buffer, size_t buffer_size,
       CameraPreviewFrameInfo* info) override;
 
+  bool GetCameraRawFrameInfo(CameraPreviewFrameInfo* info) override;
+
+  bool CopyCameraRawFrame(uint8_t* buffer, size_t buffer_size,
+      CameraPreviewFrameInfo* info) override;
+
   /**
    * @brief 启用或停用 L76K GPS 数据采集
    * @param enabled true 唤醒并启用 GPS，false 停止采集并进入睡眠
@@ -1527,6 +1532,11 @@ class TDisplayP4Device final : public ScreenProvider,
     uint32_t warmup_frames_remaining = 0;
     // 预览帧序号
     std::atomic<uint32_t> frame_sequence{0};
+    // 按需抓拍原生帧目标缓冲区（受 output_mutex 保护）
+    uint8_t* raw_capture_buffer = nullptr;
+    size_t raw_capture_buffer_size = 0;
+    bool raw_capture_done = false;
+    CameraPreviewFrameInfo raw_capture_info{};
     // PPA SRM helper
     PpaSrmHelper ppa;
   };

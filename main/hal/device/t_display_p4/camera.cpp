@@ -179,6 +179,74 @@ bool TDisplayP4Device::CopyCameraPreviewFrame(
   return true;
 }
 
+bool TDisplayP4Device::GetCameraRawFrameInfo(CameraPreviewFrameInfo* info) {
+  if (info == nullptr || !camera_preview_.initialized.load() ||
+      camera_preview_.frame_width == 0 || camera_preview_.frame_height == 0 ||
+      camera_preview_.frame_sequence.load() == 0) {
+    return false;
+  }
+#if !defined(CONFIG_LILYGO_DEVICE_DRIVER_CAMERA_TYPE_OV5645) && \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_SCREEN_PIXEL_FORMAT_RGB888)
+  constexpr uint32_t kRawBpp = 3;
+#else
+  constexpr uint32_t kRawBpp = 2;
+#endif
+  info->width = camera_preview_.frame_width;
+  info->height = camera_preview_.frame_height;
+  info->stride = info->width * kRawBpp;
+  info->bits_per_pixel = kRawBpp * 8;
+  info->data_size = static_cast<size_t>(info->stride) * info->height;
+  info->sequence = camera_preview_.frame_sequence.load();
+  return true;
+}
+
+bool TDisplayP4Device::CopyCameraRawFrame(
+    uint8_t* buffer, size_t buffer_size, CameraPreviewFrameInfo* info) {
+  if (buffer == nullptr || info == nullptr ||
+      !GetCameraRawFrameInfo(info) || buffer_size < info->data_size ||
+      camera_preview_.output_mutex == nullptr) {
+    return false;
+  }
+  if (xSemaphoreTake(camera_preview_.output_mutex, pdMS_TO_TICKS(50)) !=
+      pdTRUE) {
+    return false;
+  }
+  camera_preview_.raw_capture_buffer = buffer;
+  camera_preview_.raw_capture_buffer_size = buffer_size;
+  camera_preview_.raw_capture_done = false;
+  camera_preview_.raw_capture_info = *info;
+  xSemaphoreGive(camera_preview_.output_mutex);
+
+  bool copied = false;
+  for (int i = 0; i < 60 && camera_preview_.running.load() &&
+                  !camera_preview_.stop_requested.load();
+       ++i) {
+    if (xSemaphoreTake(camera_preview_.output_mutex, pdMS_TO_TICKS(20)) ==
+        pdTRUE) {
+      if (camera_preview_.raw_capture_done) {
+        *info = camera_preview_.raw_capture_info;
+        camera_preview_.raw_capture_buffer = nullptr;
+        camera_preview_.raw_capture_buffer_size = 0;
+        camera_preview_.raw_capture_done = false;
+        copied = true;
+        xSemaphoreGive(camera_preview_.output_mutex);
+        break;
+      }
+      xSemaphoreGive(camera_preview_.output_mutex);
+    }
+    vTaskDelay(pdMS_TO_TICKS(25));
+  }
+  if (!copied &&
+      xSemaphoreTake(camera_preview_.output_mutex, pdMS_TO_TICKS(50)) ==
+          pdTRUE) {
+    camera_preview_.raw_capture_buffer = nullptr;
+    camera_preview_.raw_capture_buffer_size = 0;
+    camera_preview_.raw_capture_done = false;
+    xSemaphoreGive(camera_preview_.output_mutex);
+  }
+  return copied;
+}
+
 void TDisplayP4Device::CameraPreviewTaskEntry(void* context) {
   auto* device = static_cast<TDisplayP4Device*>(context);
   device->RunCameraPreviewTask();
@@ -217,9 +285,27 @@ void TDisplayP4Device::RunCameraPreviewTask() {
         // 传感器刚上电时丢弃少量预热帧，避免未稳定像素短暂显示。
         --camera_preview_.warmup_frames_remaining;
       } else {
+        auto* raw_ptr =
+            static_cast<uint8_t*>(camera_preview_.frame_buffers[buffer.index]);
+        if (camera_preview_.output_mutex != nullptr &&
+            xSemaphoreTake(camera_preview_.output_mutex, 0) == pdTRUE) {
+          if (camera_preview_.raw_capture_buffer != nullptr &&
+              !camera_preview_.raw_capture_done) {
+            CameraPreviewFrameInfo raw_info{};
+            if (GetCameraRawFrameInfo(&raw_info) &&
+                camera_preview_.raw_capture_buffer_size >= raw_info.data_size &&
+                buffer.bytesused >= raw_info.data_size) {
+              std::memcpy(camera_preview_.raw_capture_buffer, raw_ptr,
+                  raw_info.data_size);
+              raw_info.sequence = camera_preview_.frame_sequence.load();
+              camera_preview_.raw_capture_info = raw_info;
+              camera_preview_.raw_capture_done = true;
+            }
+          }
+          xSemaphoreGive(camera_preview_.output_mutex);
+        }
         RenderCameraFrame(
-            static_cast<uint8_t*>(camera_preview_.frame_buffers[buffer.index]),
-            camera_preview_.frame_width, camera_preview_.frame_height);
+            raw_ptr, camera_preview_.frame_width, camera_preview_.frame_height);
       }
     }
     ioctl(camera_preview_.video_fd, VIDIOC_QBUF, &buffer);

@@ -20,7 +20,7 @@ inline constexpr uint32_t kSensorReadyPollIntervalMs = 100;
 inline constexpr uint32_t kStartupTimeoutMs = 10 * 1000;
 inline constexpr uint32_t kPowerCycleOffDelayMs = 20;
 inline constexpr uint32_t kOutputClearFrameCount = 3;
-inline constexpr uint32_t kWarmupFrameCount = 5;
+inline constexpr uint32_t kWarmupFrameCount = 30;
 
 /**
  * @brief 获取摄像头启动流程已经消耗的时间

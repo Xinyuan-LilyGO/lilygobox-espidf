@@ -62,6 +62,21 @@ class CameraProvider {
    */
   virtual bool CopyCameraPreviewFrame(
       uint8_t* buffer, size_t buffer_size, CameraPreviewFrameInfo* info) = 0;
+
+  /**
+   * @brief 获取最新摄像头原生（未缩放裁剪）帧信息
+   */
+  virtual bool GetCameraRawFrameInfo(CameraPreviewFrameInfo* info) {
+    return GetCameraPreviewFrameInfo(info);
+  }
+
+  /**
+   * @brief 复制摄像头原生（未缩放裁剪）帧到调用方缓冲区
+   */
+  virtual bool CopyCameraRawFrame(
+      uint8_t* buffer, size_t buffer_size, CameraPreviewFrameInfo* info) {
+    return CopyCameraPreviewFrame(buffer, buffer_size, info);
+  }
 };
 
 }  // namespace lilygo_box::hal

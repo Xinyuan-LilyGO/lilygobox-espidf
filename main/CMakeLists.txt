@@ -67,6 +67,7 @@ idf_component_register(
         esp_http_server
         esp_https_server
         esp_https_ota
+        esp_new_jpeg
         fatfs
         esp_hw_support
         esp_netif
