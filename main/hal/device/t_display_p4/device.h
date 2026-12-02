@@ -1044,6 +1044,7 @@ class TDisplayP4Device final : public ScreenProvider,
    * @param context 设备对象指针
    */
   static void SpeakerPlaybackTaskEntry(void* context);
+  static void AudioFilePlaybackTaskEntry(void* context);
 
   /**
    * @brief 在 MP3 保持暂停时播放扬声器测试音的任务入口

@@ -1503,9 +1503,25 @@ void MusicViewDeleteEventCallback(lv_event_t* event) {
   }
   auto* state = static_cast<MusicViewState*>(lv_event_get_user_data(event));
   StopMusicScanStartTimer(state);
-  if (state != nullptr && state->session != nullptr &&
-      state->session->view == state) {
-    state->session->view = nullptr;
+  if (state != nullptr && state->session != nullptr) {
+    auto* session = state->session;
+    if (session->view == state) {
+      session->view = nullptr;
+    }
+    if (session->audio != nullptr) {
+      session->audio->StopAudioFile();
+    }
+    if (session->status_timer != nullptr) {
+      lv_timer_delete(session->status_timer);
+      session->status_timer = nullptr;
+    }
+    session->playing = false;
+    session->completion_handled = false;
+    session->current_track = -1;
+    session->scan_job.reset();
+    session->tracks.clear();
+    session->tracks.shrink_to_fit();
+    session->library_initialized = false;
   }
   delete state;
 }

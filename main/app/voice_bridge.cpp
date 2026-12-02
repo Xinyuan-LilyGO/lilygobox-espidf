@@ -12,6 +12,8 @@
 #include "base/task.h"
 #include "esp_afe_config.h"
 #include "esp_afe_sr_models.h"
+#include "esp_heap_caps.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 
 namespace lilygo_box::app {
@@ -104,12 +106,14 @@ const char* VoiceBridge::StartSession(const char* agent_name,
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (downlink_stream_ == nullptr) {
-      downlink_stream_ = xStreamBufferCreate(kDownlinkBufferBytes, kFrameBytes);
+      downlink_stream_ = xStreamBufferCreateWithCaps(
+          kDownlinkBufferBytes, kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     } else {
       xStreamBufferReset(downlink_stream_);
     }
     if (ref_stream_ == nullptr) {
-      ref_stream_ = xStreamBufferCreate(kRefBufferBytes, 1);
+      ref_stream_ = xStreamBufferCreateWithCaps(
+          kRefBufferBytes, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     } else {
       xStreamBufferReset(ref_stream_);
     }
@@ -173,10 +177,18 @@ void VoiceBridge::StopSession() {
   }
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (downlink_stream_ != nullptr) {
+    if (downlink_stream_ != nullptr && uplink_done_.load() &&
+        downlink_done_.load()) {
+      vStreamBufferDeleteWithCaps(downlink_stream_);
+      downlink_stream_ = nullptr;
+    } else if (downlink_stream_ != nullptr) {
       xStreamBufferReset(downlink_stream_);
     }
-    if (ref_stream_ != nullptr) {
+    if (ref_stream_ != nullptr && uplink_done_.load() &&
+        downlink_done_.load()) {
+      vStreamBufferDeleteWithCaps(ref_stream_);
+      ref_stream_ = nullptr;
+    } else if (ref_stream_ != nullptr) {
       xStreamBufferReset(ref_stream_);
     }
   }

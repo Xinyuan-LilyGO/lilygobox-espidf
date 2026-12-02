@@ -290,8 +290,9 @@ bool TDisplayP4AirDevice::StartAudioFile(
   speaker_.file_state.store(AudioFilePlaybackState::kPlaying);
   speaker_.playback_kind.store(SpeakerState::PlaybackKind::kAudioFile);
 
-  const BaseType_t result = tasks::CreateInternal(SpeakerPlaybackTaskEntry, "audio_file",
-      kAudioFilePlaybackTaskStackBytes, this, kSpeakerPlaybackTaskPriority, nullptr);
+  const BaseType_t result = tasks::CreateDetached(AudioFilePlaybackTaskEntry,
+      "audio_file", kAudioFilePlaybackTaskStackBytes, this,
+      kSpeakerPlaybackTaskPriority, tasks::StackRegion::kPsram);
   if (result != pdPASS) {
     speaker_.running.store(false);
     speaker_.file_state.store(AudioFilePlaybackState::kError);
@@ -349,6 +350,9 @@ bool TDisplayP4AirDevice::StopAudioFile() {
   if (!speaker_.tone_overlay_running.load()) {
     speaker_.paused.store(false);
   }
+  for (int i = 0; i < 100 && speaker_.running.load(); ++i) {
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
   speaker_.file_state.store(AudioFilePlaybackState::kStopped);
   return true;
 }
@@ -369,6 +373,13 @@ void TDisplayP4AirDevice::SpeakerPlaybackTaskEntry(void* context) {
     self->RunSpeakerPlaybackTask();
   }
   vTaskDelete(nullptr);
+}
+
+void TDisplayP4AirDevice::AudioFilePlaybackTaskEntry(void* context) {
+  auto* self = static_cast<TDisplayP4AirDevice*>(context);
+  if (self != nullptr) {
+    self->RunSpeakerPlaybackTask();
+  }
 }
 
 void TDisplayP4AirDevice::PausedAudioSpeakerToneTaskEntry(void* context) {
