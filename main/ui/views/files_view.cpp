@@ -27,12 +27,47 @@
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/theme/theme_provider.h"
+#include "ui/views/app_view_layout.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/widgets/navigation_drawer.h"
 #include "ui/widgets/prompt/prompt_status.h"
 
 namespace lilygo_box::ui {
 namespace {
 
+int FilesSize(int regular, int compact) {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  (void)regular;
+  return compact;
+#else
+  (void)compact;
+  return regular;
+#endif
+}
+
+
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kHeaderTop = 44;
+constexpr int kHeaderSidePadding = 16;
+constexpr int kHeaderTitleX = 76;
+constexpr int kBreadcrumbTop = 96;
+constexpr int kBreadcrumbHeight = 36;
+constexpr int kBreadcrumbTextMaxWidth = 132;
+constexpr int kBreadcrumbTextHeight = 28;
+constexpr int kStorageListTop = 138;
+constexpr int kStorageRowHeight = 64;
+constexpr int kStorageRowTextX = 68;
+constexpr int kStorageNameHeight = 28;
+constexpr int kStorageDescriptionHeight = 26;
+constexpr int kNoStorageGroupOffsetY = -20;
+constexpr int kScanningGroupOffsetY = 12;
+constexpr int kStatusGroupTopGap = 12;
+constexpr int kStorageRetryPeriodMs = 850;
+constexpr int kStorageMonitorPeriodMs = 1000;
+constexpr int kStorageMissingCheckCount = 2;
+constexpr int kFolderPickerActionHeight = 64;
+constexpr int kFolderPickerButtonHeight = 44;
+#else
 constexpr int kHeaderTop = 68;
 constexpr int kHeaderSidePadding = 28;
 constexpr int kHeaderTitleX = 112;
@@ -53,6 +88,7 @@ constexpr int kStorageMonitorPeriodMs = 1000;
 constexpr int kStorageMissingCheckCount = 2;
 constexpr int kFolderPickerActionHeight = 94;
 constexpr int kFolderPickerButtonHeight = 64;
+#endif
 constexpr size_t kMaxDirectoryEntryCount = 256;
 
 enum class FilesStorageKind : uint8_t {
@@ -280,13 +316,25 @@ const lv_font_t* Font24() { return &lvgl_font_google_sans_flex_24; }
  * @brief 获取 28 号 Google Sans 字体
  * @return 字体指针
  */
-const lv_font_t* Font28() { return &lvgl_font_google_sans_flex_28; }
+const lv_font_t* Font28() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_google_sans_flex_24;
+#else
+  return &lvgl_font_google_sans_flex_28;
+#endif
+}
 
 /**
  * @brief 获取 36 号 Google Sans 字体
  * @return 字体指针
  */
-const lv_font_t* Font36() { return &lvgl_font_google_sans_flex_36; }
+const lv_font_t* Font36() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_google_sans_flex_28;
+#else
+  return &lvgl_font_google_sans_flex_36;
+#endif
+}
 
 /**
  * @brief 获取 32 号 Material Symbols 字体
@@ -301,7 +349,11 @@ const lv_font_t* MaterialFillIconFont32() {
  * @return 字体指针
  */
 const lv_font_t* MaterialOutlineIconFont44() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_material_symbols_32;
+#else
   return &lvgl_font_material_symbols_44;
+#endif
 }
 
 /**
@@ -309,7 +361,11 @@ const lv_font_t* MaterialOutlineIconFont44() {
  * @return 字体指针
  */
 const lv_font_t* FilesFillIconFont56() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_material_symbols_32;
+#else
   return &lvgl_font_material_symbols_56;
+#endif
 }
 
 /**
@@ -362,7 +418,7 @@ lv_obj_t* CreateIconButton(lv_obj_t* parent, const char* symbol) {
   }
   lv_obj_remove_style_all(button);
   lv_obj_add_flag(button, LV_OBJ_FLAG_GESTURE_BUBBLE);
-  lv_obj_set_size(button, 72, 72);
+  lv_obj_set_size(button, FilesSize(72, 48), FilesSize(72, 48));
   lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_bg_color(button,
       lv_color_hex(theme::ActiveThemeColors().state_layer), LV_STATE_PRESSED);
@@ -739,7 +795,7 @@ bool CreateBreadcrumbBar(
   lv_obj_add_flag(bar, LV_OBJ_FLAG_EVENT_BUBBLE);
   lv_obj_add_flag(bar, LV_OBJ_FLAG_GESTURE_BUBBLE);
   lv_obj_set_size(bar, state->config.width - 56, kBreadcrumbHeight);
-  lv_obj_set_pos(bar, 28, kBreadcrumbTop);
+  lv_obj_set_pos(bar, 28, UseCompactAppLayout(state->config) ? 96 : kBreadcrumbTop);
   lv_obj_set_scroll_dir(bar, LV_DIR_HOR);
   lv_obj_set_scrollbar_mode(bar, LV_SCROLLBAR_MODE_OFF);
 
@@ -833,6 +889,10 @@ bool CreateFileRow(lv_obj_t* parent, FilesViewState* state,
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_EVENT_BUBBLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+  if (!entry.directory && HasEncoderNavigation(state->config)) {
+    // 文件暂无打开操作，仍允许聚焦以阅读名称和大小。
+    RegisterEncoderNavigationControl(row);
+  }
   lv_obj_set_size(row, width, kStorageRowHeight);
   lv_obj_set_pos(row, 0, y);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
@@ -858,7 +918,7 @@ bool CreateFileRow(lv_obj_t* parent, FilesViewState* state,
   lv_obj_t* icon_label = CreateMaterialIcon(row, EntryIcon(entry),
       lv_color_hex(theme::ActiveThemeColors().on_surface_variant));
   if (icon_label != nullptr) {
-    lv_obj_align(icon_label, LV_ALIGN_LEFT_MID, 34, 0);
+    lv_obj_align(icon_label, LV_ALIGN_LEFT_MID, FilesSize(34, 20), 0);
   }
 
   lv_obj_t* name_label = CreateLabel(row, entry.name.c_str(),
@@ -867,7 +927,7 @@ bool CreateFileRow(lv_obj_t* parent, FilesViewState* state,
     lv_obj_set_size(
         name_label, width - kStorageRowTextX - 32, kStorageNameHeight);
     lv_label_set_long_mode(name_label, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_align(name_label, LV_ALIGN_TOP_LEFT, kStorageRowTextX, 12);
+    lv_obj_align(name_label, LV_ALIGN_TOP_LEFT, kStorageRowTextX, FilesSize(12, 4));
   }
 
   char description[32] = {};
@@ -882,7 +942,7 @@ bool CreateFileRow(lv_obj_t* parent, FilesViewState* state,
     lv_obj_set_size(description_label, width - kStorageRowTextX - 32,
         kStorageDescriptionHeight);
     lv_label_set_long_mode(description_label, LV_LABEL_LONG_DOT);
-    lv_obj_align(description_label, LV_ALIGN_TOP_LEFT, kStorageRowTextX, 50);
+    lv_obj_align(description_label, LV_ALIGN_TOP_LEFT, kStorageRowTextX, FilesSize(50, 34));
   }
 
   lv_obj_t* divider = lv_obj_create(row);
@@ -919,11 +979,17 @@ bool CreateEmptyDirectoryContent(lv_obj_t* parent, FilesViewState* state) {
   config.title_font = Font28();
   config.title_color = theme::ActiveThemeColors().on_surface;
   config.title_top = 122;
+  if (UseCompactAppLayout(state->config)) {
+    config.height = 124;
+    config.icon_background_size = 48;
+    config.icon_font = &lvgl_font_material_symbols_32;
+    config.title_top = 56;
+  }
   lv_obj_t* group = CreatePromptStatus(parent, config);
   if (group == nullptr) {
     return false;
   }
-  lv_obj_set_pos(group, 0, kStorageListTop + 74);
+  lv_obj_set_pos(group, 0, UseCompactAppLayout(state->config) ? 144 : kStorageListTop + 74);
   return true;
 }
 
@@ -957,9 +1023,10 @@ bool CreateStorageListContent(lv_obj_t* parent, FilesViewState* state,
   lv_obj_add_flag(list, LV_OBJ_FLAG_GESTURE_BUBBLE);
   const int picker_reserved_height =
       state->folder_picker_mode ? kFolderPickerActionHeight : 0;
+  const int list_top = UseCompactAppLayout(state->config) ? 138 : kStorageListTop;
   lv_obj_set_size(list, state->config.width,
-      state->config.height - kStorageListTop - picker_reserved_height);
-  lv_obj_set_pos(list, 0, kStorageListTop);
+      state->config.height - list_top - picker_reserved_height);
+  lv_obj_set_pos(list, 0, list_top);
   lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_ACTIVE);
   lv_obj_set_scroll_dir(list, LV_DIR_VER);
   lv_obj_set_style_pad_row(list, 0, LV_PART_MAIN);
@@ -988,6 +1055,10 @@ void PositionFilesStatusGroup(
     return;
   }
 
+  if (UseCompactAppLayout(state->config)) {
+    lv_obj_set_pos(group, 0, state->folder_picker_mode ? 132 : 144);
+    return;
+  }
   if (state->config.height > state->config.width) {
     lv_obj_align(group, LV_ALIGN_CENTER, 0, portrait_offset_y);
     return;
@@ -1040,6 +1111,16 @@ void RenderScanningContent(FilesViewState* state) {
   config.message_font = Font22();
   config.message_color = theme::ActiveThemeColors().on_surface_variant;
   config.message_top = 138;
+  CompactAppPrompt(state->config, config);
+  if (UseCompactAppLayout(state->config) && state->folder_picker_mode) {
+    config.height = 172;
+    config.icon_background_size = 32;
+    config.spinner_size = 32;
+    config.title_top = 40;
+    config.message_top = 76;
+    config.button_top = 116;
+    config.button_height = 48;
+  }
   lv_obj_t* group = CreatePromptStatus(state->content, config);
   PositionFilesStatusGroup(group, state, kScanningGroupOffsetY);
 }
@@ -1071,6 +1152,16 @@ void RenderNoStorageContent(FilesViewState* state) {
   config.button_font = Font24();
   config.button_callback = RefreshStorageClickedEventCallback;
   config.button_user_data = state;
+  CompactAppPrompt(state->config, config);
+  if (UseCompactAppLayout(state->config) && state->folder_picker_mode) {
+    config.height = 172;
+    config.icon_background_size = 32;
+    config.spinner_size = 32;
+    config.title_top = 40;
+    config.message_top = 76;
+    config.button_top = 116;
+    config.button_height = 48;
+  }
   lv_obj_t* group = CreatePromptStatus(state->content, config);
   PositionFilesStatusGroup(group, state, kNoStorageGroupOffsetY);
 }
@@ -1469,7 +1560,7 @@ lv_obj_t* CreateStorageDrawerItem(lv_obj_t* parent, int drawer_width,
   lv_obj_add_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_EVENT_BUBBLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_STATE_TRICKLE);
-  lv_obj_set_size(row, drawer_width - 24, 104);
+  lv_obj_set_size(row, drawer_width - 24, FilesSize(104, 68));
   lv_obj_set_pos(row, 0, y);
   lv_obj_set_style_bg_color(row,
       lv_color_hex(selected ? theme::FixedColors().action_container_pressed
@@ -1495,7 +1586,7 @@ lv_obj_t* CreateStorageDrawerItem(lv_obj_t* parent, int drawer_width,
     lv_obj_remove_style_all(left_cap);
     lv_obj_remove_flag(left_cap, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(left_cap, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(left_cap, 52, 104);
+    lv_obj_set_size(left_cap, FilesSize(52, 34), FilesSize(104, 68));
     lv_obj_set_pos(left_cap, 0, 0);
     lv_obj_set_style_bg_color(left_cap,
         lv_color_hex(selected ? theme::FixedColors().action_container_pressed
@@ -1527,7 +1618,7 @@ lv_obj_t* CreateStorageDrawerItem(lv_obj_t* parent, int drawer_width,
   if (title_label != nullptr) {
     lv_obj_set_width(title_label, drawer_width - 142);
     lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
-    lv_obj_align(title_label, LV_ALIGN_TOP_LEFT, 88, 18);
+    lv_obj_align(title_label, LV_ALIGN_TOP_LEFT, FilesSize(88, 72), FilesSize(18, 6));
   }
   lv_obj_t* subtitle_label = CreateLabel(row, subtitle,
       lv_color_hex(selected ? theme::FixedColors().action
@@ -1536,7 +1627,7 @@ lv_obj_t* CreateStorageDrawerItem(lv_obj_t* parent, int drawer_width,
   if (subtitle_label != nullptr) {
     lv_obj_set_width(subtitle_label, drawer_width - 142);
     lv_label_set_long_mode(subtitle_label, LV_LABEL_LONG_DOT);
-    lv_obj_align(subtitle_label, LV_ALIGN_TOP_LEFT, 88, 60);
+    lv_obj_align(subtitle_label, LV_ALIGN_TOP_LEFT, FilesSize(88, 72), FilesSize(60, 36));
   }
   return row;
 }
@@ -1559,7 +1650,7 @@ lv_obj_t* CreateStorageStateDrawerItem(lv_obj_t* parent, int drawer_width,
   }
   lv_obj_remove_style_all(row);
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_size(row, drawer_width, 104);
+  lv_obj_set_size(row, drawer_width, FilesSize(104, 68));
   lv_obj_set_pos(row, 0, y);
 
   lv_obj_t* icon_label = CreateMaterialIcon(
@@ -1572,14 +1663,14 @@ lv_obj_t* CreateStorageStateDrawerItem(lv_obj_t* parent, int drawer_width,
   if (title_label != nullptr) {
     lv_obj_set_width(title_label, drawer_width - 142);
     lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
-    lv_obj_align(title_label, LV_ALIGN_TOP_LEFT, 88, 18);
+    lv_obj_align(title_label, LV_ALIGN_TOP_LEFT, FilesSize(88, 72), FilesSize(18, 6));
   }
   lv_obj_t* subtitle_label = CreateLabel(row, subtitle,
       lv_color_hex(theme::ActiveThemeColors().on_surface_variant), Font22());
   if (subtitle_label != nullptr) {
     lv_obj_set_width(subtitle_label, drawer_width - 142);
     lv_label_set_long_mode(subtitle_label, LV_LABEL_LONG_DOT);
-    lv_obj_align(subtitle_label, LV_ALIGN_TOP_LEFT, 88, 60);
+    lv_obj_align(subtitle_label, LV_ALIGN_TOP_LEFT, FilesSize(88, 72), FilesSize(60, 36));
   }
   return row;
 }
@@ -1600,7 +1691,7 @@ void RebuildStorageDrawerContent(FilesViewState* state) {
   }
 
   const int drawer_width = NavigationDrawerWidth(&state->drawer);
-  int drawer_y = kNavigationDrawerContentTop;
+  int drawer_y = FilesSize(kNavigationDrawerContentTop, 110);
   if (app::IsLittleFsStorageMounted()) {
     char internal_summary[64] = {};
     if (!ReadInternalStorageSummary(
@@ -1616,7 +1707,7 @@ void RebuildStorageDrawerContent(FilesViewState* state) {
     CreateStorageStateDrawerItem(drawer, drawer_width, "Internal storage",
         "Unavailable", icon::kStorage, drawer_y);
   }
-  drawer_y += 116;
+  drawer_y += FilesSize(116, 76);
 
   const bool mounted = state->config.storage != nullptr &&
                        state->config.storage->IsSdCardMounted();
@@ -1637,7 +1728,7 @@ void RebuildStorageDrawerContent(FilesViewState* state) {
         icon::kSdStorage, drawer_y, IsSdCardSelected(state),
         DrawerSdCardClickedEventCallback, state);
   }
-  drawer_y += 116;
+  drawer_y += FilesSize(116, 76);
 
   for (size_t index = 0; index < state->usb_storage_snapshot.device_count;
       ++index) {
@@ -1664,7 +1755,7 @@ void RebuildStorageDrawerContent(FilesViewState* state) {
       lv_obj_add_event_cb(row, UsbStorageClickContextDeletedEventCallback,
           LV_EVENT_DELETE, click_context);
     }
-    drawer_y += 116;
+    drawer_y += FilesSize(116, 76);
   }
 
   CreateNavigationDrawerDivider(&state->drawer, drawer_y);
@@ -1828,6 +1919,7 @@ bool CreateFolderPickerAction(lv_obj_t* parent, FilesViewState* state) {
  * @return 创建成功返回 true，否则返回 false
  */
 bool CreateHeader(lv_obj_t* parent, FilesViewState* state) {
+  const bool compact = UseCompactAppLayout(state->config);
   lv_obj_t* menu = state->folder_picker_mode
                        ? lv_button_create(parent)
                        : CreateIconButton(parent, icon::kMenu);
@@ -1839,44 +1931,58 @@ bool CreateHeader(lv_obj_t* parent, FilesViewState* state) {
     lv_obj_remove_flag(menu, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(menu, LV_OBJ_FLAG_PRESS_LOCK);
     lv_obj_add_flag(menu, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_size(menu, 62, 62);
-    lv_obj_set_pos(menu, 18, 66);
+    lv_obj_set_size(menu, compact ? 46 : 62, compact ? 46 : 62);
+    lv_obj_set_pos(menu, 18, compact ? 46 : 66);
     lv_obj_set_style_bg_opa(menu, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(menu, LV_OPA_TRANSP, LV_STATE_PRESSED);
     lv_obj_t* back_icon = CreateMaterialIcon(menu, icon::kArrowBack,
         lv_color_hex(theme::ActiveThemeColors().on_surface),
-        MaterialOutlineIconFont44());
+        compact ? &lvgl_font_material_symbols_32 : MaterialOutlineIconFont44());
     if (back_icon == nullptr) {
       return false;
     }
-    lv_obj_align(back_icon, LV_ALIGN_CENTER, -4, 0);
+    lv_obj_align(back_icon, LV_ALIGN_CENTER, compact ? -2 : -4, 0);
   } else {
+    if (compact) {
+      lv_obj_set_size(menu, 48, 48);
+      lv_obj_t* menu_icon = lv_obj_get_child(menu, 0);
+      if (menu_icon != nullptr) {
+        lv_obj_set_style_text_font(
+            menu_icon, &lvgl_font_material_symbols_32, LV_PART_MAIN);
+      }
+    }
     lv_obj_set_style_bg_opa(menu, LV_OPA_TRANSP, LV_STATE_PRESSED);
     lv_obj_align(
-        menu, LV_ALIGN_TOP_LEFT, kHeaderSidePadding - 8, kHeaderTop - 2);
+        menu, LV_ALIGN_TOP_LEFT, kHeaderSidePadding - 8,
+        compact ? 44 : kHeaderTop - 2);
   }
   ApplyCircularIconButtonFeedback(menu);
   lv_obj_add_event_cb(menu,
       state->folder_picker_mode ? FolderPickerBackClickedEventCallback
                                 : MenuButtonClickedEventCallback,
       LV_EVENT_CLICKED, state);
+  const int title_x = compact ? 76 : kHeaderTitleX;
   lv_obj_t* title = CreateLabel(parent, FilesHeaderTitle(state),
-      lv_color_hex(theme::ActiveThemeColors().on_surface), Font36());
+      lv_color_hex(theme::ActiveThemeColors().on_surface),
+      compact ? Font28() : Font36());
   if (title == nullptr) {
     return false;
   }
   state->title_label = title;
-  lv_obj_set_width(title, state->config.width - kHeaderTitleX - 32);
+  lv_obj_set_width(title, state->config.width - title_x - 24);
   lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-  lv_obj_align(title, LV_ALIGN_TOP_LEFT, kHeaderTitleX, kHeaderTop);
+  lv_obj_align(title, LV_ALIGN_TOP_LEFT, title_x,
+      compact ? 46 : kHeaderTop);
 
   lv_obj_t* subtitle = CreateLabel(parent, "Scanning SD card",
-      lv_color_hex(theme::ActiveThemeColors().on_surface_variant), Font24());
+      lv_color_hex(theme::ActiveThemeColors().on_surface_variant),
+      compact ? Font22() : Font24());
   if (subtitle != nullptr) {
     state->subtitle_label = subtitle;
-    lv_obj_set_width(subtitle, state->config.width - kHeaderTitleX - 32);
+    lv_obj_set_width(subtitle, state->config.width - title_x - 24);
     lv_label_set_long_mode(subtitle, LV_LABEL_LONG_DOT);
-    lv_obj_align(subtitle, LV_ALIGN_TOP_LEFT, kHeaderTitleX, kHeaderTop + 43);
+    lv_obj_align(subtitle, LV_ALIGN_TOP_LEFT, title_x,
+        compact ? 78 : kHeaderTop + 43);
   }
   return true;
 }

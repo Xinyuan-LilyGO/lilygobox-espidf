@@ -113,6 +113,8 @@ class TDisplayP4Device final : public ScreenProvider,
    */
   PowerOffBootAction ResolvePowerOffBoot(bool power_off_requested) override;
 
+  bool CutBatteryPowerForShutdown() override;
+
   /**
    * @brief 读取 V2 电源键的原始状态
    * @param pressed 输出按键是否按下

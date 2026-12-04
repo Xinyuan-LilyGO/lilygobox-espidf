@@ -90,6 +90,8 @@ class TDisplayP4AirDevice final : public ScreenProvider,
    */
   PowerOffBootAction ResolvePowerOffBoot(bool power_off_requested) override;
 
+  bool CutBatteryPowerForShutdown() override;
+
   /**
    * @brief 读取 Air 板上的物理电源键状态
    * @return 电源键可用并成功读取时返回 true

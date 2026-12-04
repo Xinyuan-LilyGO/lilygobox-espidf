@@ -32,6 +32,15 @@ constexpr PromptSelectSheetOption kScreenRotationOptions[] = {
 };
 constexpr size_t kScreenRotationOptionCount =
     sizeof(kScreenRotationOptions) / sizeof(kScreenRotationOptions[0]);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kScreenRotationSheetSideMargin = 20;
+constexpr int kScreenRotationSheetBottomMargin = 12;
+constexpr int kScreenRotationSheetRadius = 24;
+constexpr int kScreenRotationSheetInnerPadding = 16;
+constexpr int kScreenRotationSheetHeight = 344;
+constexpr int kScreenRotationOptionTop = 92;
+constexpr int kScreenRotationOptionHeight = 46;
+#else
 constexpr int kScreenRotationSheetSideMargin = 34;
 constexpr int kScreenRotationSheetBottomMargin = 32;
 constexpr int kScreenRotationSheetRadius = 48;
@@ -39,6 +48,7 @@ constexpr int kScreenRotationSheetInnerPadding = 32;
 constexpr int kScreenRotationSheetHeight = 615;
 constexpr int kScreenRotationOptionTop = 155;
 constexpr int kScreenRotationOptionHeight = 78;
+#endif
 void ApplyPendingRotation(void* /*ctx*/) {
   if (g_lvgl_port != nullptr && g_pending_rotation_angle >= 0) {
     // 等待弹窗退出期间若桌面已更新角度，不再应用过期的本地请求。
@@ -346,11 +356,11 @@ bool BuildDisplayBrightnessContent(lv_obj_t* body, SettingsViewState* state) {
         BrightnessSliderReleasedEventCallback, LV_EVENT_PRESS_LOST, state);
   }
 
-  y += 118;
+  y += kBasicSliderHeight;
   if (!CreateBasicDivider(body, y, width)) {
     return false;
   }
-  y += 32;
+  y += kBasicGroupGap;
 
   state->screen_rotation_value_label = nullptr;
   if (!CreateSectionLabel(body, "Screen", y, width)) {
@@ -364,7 +374,7 @@ bool BuildDisplayBrightnessContent(lv_obj_t* body, SettingsViewState* state) {
   if (!CreateBasicDivider(body, y, width)) {
     return false;
   }
-  y += 32;
+  y += kBasicGroupGap;
   if (!CreateSectionLabel(body, "Appearance", y, width)) {
     return false;
   }

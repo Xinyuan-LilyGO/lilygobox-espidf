@@ -10,6 +10,7 @@
 #include "hal/providers/keyboard_expansion_provider.h"
 #include "hal/providers/wifi_provider.h"
 #include "lvgl.h"
+#include "sdkconfig.h"
 #include "ui/input/back_navigation_controller.h"
 #include "ui/theme/theme_provider.h"
 #include "ui/views/app_view_config.h"
@@ -23,6 +24,70 @@ class LvglPort;
 
 namespace lilygo_box::ui {
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kPagePaddingX = 20;
+constexpr int kTitleTop = 44;
+constexpr int kListTop = 90;
+constexpr int kRowHeight = 58;
+constexpr int kIconBoxSize = 40;
+constexpr int kIconBoxRadius = 10;
+constexpr int kIconLeft = 0;
+constexpr int kTextLeft = 56;
+constexpr int kValueRight = 30;
+constexpr int kArrowRight = 4;
+constexpr int kDividerLeft = 0;
+constexpr int kDividerHeight = 2;
+constexpr int kGroupDividerTopPadding = 10;
+constexpr int kGroupDividerBottomPadding = 12;
+constexpr lv_opa_t kPressedOpacity = 190;
+constexpr int kDetailBackButtonSize = 44;
+constexpr int kDetailBackButtonLeft = 14;
+constexpr int kDetailBackButtonTop = 42;
+constexpr int kDetailBackIconOffsetX = -2;
+constexpr int kDetailTitleTop = 48;
+constexpr int kDetailBodyTop = 92;
+constexpr int kDetailSidePadding = 16;
+constexpr int kDetailBrandTop = 8;
+constexpr int kDetailVersionTop = 52;
+constexpr int kDetailUpdateTop = 96;
+constexpr int kDetailUpdateHeight = 50;
+constexpr int kDetailUpdateWidth = 280;
+constexpr int kDetailFirstCardTop = 162;
+constexpr int kDetailFirstCardHeight = 132;
+constexpr int kDetailSecondCardTop = 310;
+constexpr int kDetailSecondCardHeight = 560;
+constexpr int kDetailOptionTopGap = 16;
+constexpr int kDetailOptionRowHeight = 56;
+constexpr int kDetailCardRadius = 18;
+constexpr int kDetailCardPaddingX = 20;
+constexpr int kDetailCardPaddingTop = 18;
+constexpr int kDetailInfoRowHeight = 48;
+constexpr uint32_t kDetailSlideAnimationMs = 180;
+constexpr lv_opa_t kDetailOptionPressedOpacity = LV_OPA_COVER;
+constexpr int kTextEditButtonSize = kDetailBackButtonSize;
+constexpr int kTextEditButtonTop = kDetailBackButtonTop;
+constexpr int kTextEditButtonSide = kDetailBackButtonLeft;
+constexpr int kTextEditTextAreaTop = 96;
+constexpr int kTextEditTextAreaHeight = 56;
+constexpr int kTextEditTextAreaSide = 16;
+constexpr int kTextEditHelpTop =
+    kTextEditTextAreaTop + kTextEditTextAreaHeight + 8;
+constexpr int kTextEditKeyboardHeightPercent = 45;
+constexpr int kWifiBodyTop = kDetailBodyTop;
+constexpr int kWifiSidePadding = 20;
+constexpr int kWifiRowHeight = 54;
+constexpr int kWifiSectionHeight = 36;
+constexpr int kWifiNetworkRowHeight = 54;
+constexpr int kWifiConnectedCardHeight = 68;
+constexpr int kWifiConnectedCardRadius = 18;
+constexpr int kWifiNetworkIconLeft = 16;
+constexpr int kWifiNetworkTextLeft = 56;
+constexpr int kWifiNetworkRightControlWidth = 96;
+constexpr int kWifiNetworkArrowRight = 12;
+constexpr int kWifiCircleButtonSize = 36;
+constexpr int kWifiSwitchWidth = 60;
+constexpr int kWifiSwitchHeight = 34;
+#else
 constexpr int kPagePaddingX = 34;
 constexpr int kTitleTop = 100;
 constexpr int kListTop = 184;
@@ -85,6 +150,7 @@ constexpr int kWifiNetworkArrowRight = 18;
 constexpr int kWifiCircleButtonSize = 46;
 constexpr int kWifiSwitchWidth = 78;
 constexpr int kWifiSwitchHeight = 44;
+#endif
 constexpr uint32_t kWifiSwitchAnimationMs = 180;
 constexpr uint32_t kWifiRefreshSpinMs = 850;
 constexpr lv_style_selector_t kWifiSwitchCheckedIndicatorSelector =
@@ -92,6 +158,20 @@ constexpr lv_style_selector_t kWifiSwitchCheckedIndicatorSelector =
     static_cast<lv_style_selector_t>(LV_STATE_CHECKED);
 constexpr uint32_t kWifiRefreshPeriodMs = 1000;
 constexpr uint32_t kWifiConnectTimeoutMs = 15 * 1000;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kWifiConnectSheetRadius = 24;
+constexpr int kWifiConnectSheetSideMargin = 20;
+constexpr int kWifiConnectSheetBottomMargin = 16;
+constexpr int kWifiConnectSheetInnerPadding = 18;
+constexpr int kWifiConnectButtonGap = 12;
+constexpr int kWifiConnectButtonHeight = 48;
+constexpr int kWifiPasswordInputTop = 78;
+constexpr int kWifiPasswordInputHeight = 52;
+constexpr int kWifiPasswordVisibilityButtonSize = 40;
+constexpr int kWifiPasswordVisibilityButtonRight = 8;
+constexpr int kWifiPasswordInputRightPadding = 58;
+constexpr int kWifiPasswordKeyboardHeightPercent = 45;
+#else
 constexpr int kWifiConnectSheetRadius = 48;
 constexpr int kWifiConnectSheetSideMargin = 34;
 constexpr int kWifiConnectSheetBottomMargin = 32;
@@ -104,6 +184,7 @@ constexpr int kWifiPasswordVisibilityButtonSize = 58;
 constexpr int kWifiPasswordVisibilityButtonRight = 10;
 constexpr int kWifiPasswordInputRightPadding = 84;
 constexpr int kWifiPasswordKeyboardHeightPercent = 35;
+#endif
 constexpr size_t kWifiPasswordMinLength = 8;
 constexpr size_t kWifiPasswordInputMaxLength = 63;
 constexpr size_t kWifiActionCapacity = hal::kMaxWifiScanNetworkCount * 2 + 6;

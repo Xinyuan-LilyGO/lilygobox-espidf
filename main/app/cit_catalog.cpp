@@ -12,7 +12,9 @@ constexpr CitTestEntry kCitTestEntries[] = {
     {.id = "version",
         .name = "Version Info Test",
         .status = CitTestStatus::kPending},
+#if !defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
     {.id = "touch", .name = "Touch Test", .status = CitTestStatus::kPending},
+#endif
     {.id = "screen",
         .name = "Screen Color Test",
         .status = CitTestStatus::kPending},
@@ -29,7 +31,9 @@ constexpr CitTestEntry kCitTestEntries[] = {
     {.id = "battery_management",
         .name = "Battery Management Test",
         .status = CitTestStatus::kPending},
+#if !defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
     {.id = "gps", .name = "GPS Test", .status = CitTestStatus::kPending},
+#endif
 #if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4)
     {.id = "keyboard",
         .name = "Keyboard Expansion - Keyboard Test",
@@ -39,7 +43,8 @@ constexpr CitTestEntry kCitTestEntries[] = {
         .status = CitTestStatus::kPending},
 #endif
 #if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) || \
-    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
     {.id = "rtc", .name = "RTC Test", .status = CitTestStatus::kPending},
 #endif
     {.id = "wifi",

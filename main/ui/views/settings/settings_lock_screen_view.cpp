@@ -23,6 +23,15 @@ constexpr PromptSelectSheetOption kAutoLockOptions[] = {
 };
 constexpr size_t kAutoLockOptionCount =
     sizeof(kAutoLockOptions) / sizeof(kAutoLockOptions[0]);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kAutoLockSheetSideMargin = 20;
+constexpr int kAutoLockSheetBottomMargin = 12;
+constexpr int kAutoLockSheetRadius = 24;
+constexpr int kAutoLockSheetInnerPadding = 16;
+constexpr int kAutoLockSheetHeight = 344;
+constexpr int kAutoLockOptionTop = 92;
+constexpr int kAutoLockOptionHeight = 46;
+#else
 constexpr int kAutoLockSheetSideMargin = 34;
 constexpr int kAutoLockSheetBottomMargin = 32;
 constexpr int kAutoLockSheetRadius = 48;
@@ -30,6 +39,7 @@ constexpr int kAutoLockSheetInnerPadding = 32;
 constexpr int kAutoLockSheetHeight = 755;
 constexpr int kAutoLockOptionTop = 155;
 constexpr int kAutoLockOptionHeight = 78;
+#endif
 
 /**
  * @brief 格式化自动锁屏等待时间

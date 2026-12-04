@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -15,6 +16,7 @@
 #include "hal/providers/screen_provider.h"
 #include "lvgl.h"
 #include "ui/theme/theme_provider.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/wallpaper.h"
 #include "ui/widgets/prompt/prompt_dialog.h"
 #include "ui/widgets/status_bar.h"
@@ -225,6 +227,22 @@ class UiManager final {
    * @return 显示成功返回 true，否则返回 false
    */
   bool ShowLockScreen();
+
+  /**
+   * @brief 取出并清除编码器解锁请求，供电源任务在 LVGL 锁外执行解锁
+   * @return 存在待处理的解锁请求时返回 true
+   */
+  bool ConsumeEncoderUnlockRequest() {
+    return encoder_unlock_requested_.exchange(false);
+  }
+
+  /**
+   * @brief 取出并清除编码器双击熄屏请求，供电源任务在 LVGL 锁外执行熄屏
+   * @return 存在待处理的熄屏请求时返回 true
+   */
+  bool ConsumeEncoderSleepRequest() {
+    return encoder_sleep_requested_.exchange(false);
+  }
 
   /**
    * @brief 隐藏并销毁锁屏覆盖页面
@@ -469,6 +487,9 @@ class UiManager final {
    */
   lv_obj_t* CreateLauncher(lv_obj_t* parent);
 
+  lv_obj_t* CreateCompactEncoderLauncher(lv_obj_t* launcher);
+  bool IsAppAvailable(const app::AppEntry& entry) const;
+
   /**
    * @brief 创建可拖动的 launcher 页面容器
    * @param parent 父对象
@@ -598,6 +619,12 @@ class UiManager final {
   void NotifyLockScreenVisibilityChanged(bool visible);
 
   hal::ScreenProvider* screen_ = nullptr;
+  EncoderNavigation encoder_navigation_;
+  std::atomic<bool> encoder_unlock_requested_{false};
+  std::atomic<bool> encoder_sleep_requested_{false};
+  bool encoder_lock_drag_active_ = false;
+  int32_t encoder_lock_drag_start_pos_ = 0;
+  bool encoder_lock_drag_ready_ = false;
   // 向需要安全熄屏的系统页面传递统一 LVGL 刷新生命周期。
   hal::LvglPort* lvgl_port_ = nullptr;
   hal::DeviceCapabilities device_capabilities_;

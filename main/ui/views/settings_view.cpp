@@ -21,6 +21,7 @@
 #include "hal/providers/wifi_provider.h"
 #include "ui/haptic_feedback.h"
 #include "ui/input/press_cancel.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/views/settings/settings_view_internal.h"
 
@@ -389,6 +390,12 @@ bool CreateSettingsList(lv_obj_t* parent, int width, SettingsViewState* state) {
   int y = 0;
   for (size_t i = 0; i < catalog.entry_count; ++i) {
     app::SettingsEntry item = catalog.entries[i];
+    if ((IsId(item.id, "gps") && state->config.gps == nullptr) ||
+        (IsId(item.id, "nfc") && state->config.nfc == nullptr) ||
+        (IsId(item.id, "keyboard_expansion") &&
+            state->config.keyboard_expansion == nullptr)) {
+      continue;
+    }
     if (item.divider_before) {
       lv_obj_t* divider =
           CreateDivider(parent, width - 2 * kPagePaddingX - kDividerLeft);
@@ -483,6 +490,7 @@ lv_obj_t* CreateSettingsView(
   }
   state->config = config;
   state->root = root;
+  RegisterEncoderNavigationScope(root);
   if (config.otg != nullptr) {
     state->otg_enabled = app::GetOtgPreferences().enabled;
   }

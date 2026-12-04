@@ -13,16 +13,44 @@
 #include "esp_timer.h"
 #include "ui/haptic_feedback.h"
 #include "ui/input/press_cancel.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/theme/theme_provider.h"
+#include "ui/views/app_view_layout.h"
 #include "ui/widgets/icon_button_style.h"
 #include "ui/widgets/navigation_drawer.h"
 
 namespace lilygo_box::ui {
 namespace {
 
+int CompassSize(int regular, int compact) {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  (void)regular;
+  return compact;
+#else
+  (void)compact;
+  return regular;
+#endif
+}
+
+
 constexpr float kRadians = 0.017453292519943295F;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kHeaderTop = 44;
+constexpr int kContentTop = 108;
+constexpr int kPortraitTopInset = 24;
+constexpr int kDialReadoutGap = 16;
+constexpr int kReadoutHeight = 80;
+constexpr int kReadoutGpsGap = 12;
+constexpr int kGpsCardHeight = 166;
+constexpr int kTabIndicatorWidth = 36;
+constexpr int kTabIndicatorHeight = 4;
+constexpr int kCalibrationRingSegments = 72;
+constexpr int kDialNumberInset = 30;
+constexpr int kDialDirectionGap = 30;
+constexpr int kDialNeedleGap = 18;
+#else
 constexpr int kHeaderTop = 66;
 constexpr int kContentTop = 152;
 constexpr int kPortraitTopInset = 72;
@@ -36,6 +64,7 @@ constexpr int kCalibrationRingSegments = 72;
 constexpr int kDialNumberInset = 56;
 constexpr int kDialDirectionGap = 44;
 constexpr int kDialNeedleGap = 28;
+#endif
 constexpr uint32_t kNorthColor = 0xFF7D69;
 constexpr float kHeadingHapticStep = 30.0F;
 constexpr float kHeadingHapticRearmDegrees = 3.0F;
@@ -610,6 +639,8 @@ bool CreateDial(lv_obj_t* parent, CompassViewState* state, int diameter) {
     return false;
   }
   StyleContainer(state->dial, colors.surface_container_low, LV_RADIUS_CIRCLE);
+  if (HasEncoderNavigation(state->config))
+    lv_obj_remove_flag(state->dial, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_size(state->dial, diameter, diameter);
   lv_obj_align(state->dial, LV_ALIGN_TOP_MID, 0, 0);
   lv_obj_add_event_cb(state->dial, DrawDial, LV_EVENT_DRAW_MAIN, state);
@@ -656,7 +687,8 @@ bool CreateDial(lv_obj_t* parent, CompassViewState* state, int diameter) {
 bool CreateReadout(lv_obj_t* parent, CompassViewState* state) {
   const auto& colors = theme::GetThemeColors(state->config.theme_provider);
   state->heading = Label(parent, "--°",
-      &lvgl_font_google_sans_flex_64, colors.on_surface);
+      UseCompactAppLayout(state->config) ? &lvgl_font_google_sans_flex_48
+          : &lvgl_font_google_sans_flex_64, colors.on_surface);
   if (state->heading == nullptr) {
     return false;
   }
@@ -666,7 +698,7 @@ bool CreateReadout(lv_obj_t* parent, CompassViewState* state) {
   if (state->reference == nullptr) {
     return false;
   }
-  lv_obj_align(state->reference, LV_ALIGN_TOP_MID, 0, 76);
+  lv_obj_align(state->reference, LV_ALIGN_TOP_MID, 0, CompassSize(76, 54));
   return true;
 }
 
@@ -688,22 +720,26 @@ bool CreateDetails(lv_obj_t* parent, CompassViewState* state, int width) {
   state->location_status = Label(location, "GPS · No fix",
       &lvgl_font_google_sans_flex_22, colors.on_surface_variant);
   state->latitude = Label(location, "Lat  --",
-      &lvgl_font_google_sans_flex_24, colors.on_surface);
+      UseCompactAppLayout(state->config) ? &lvgl_font_google_sans_flex_22
+          : &lvgl_font_google_sans_flex_24, colors.on_surface);
   state->longitude = Label(location, "Lon  --",
-      &lvgl_font_google_sans_flex_24, colors.on_surface);
+      UseCompactAppLayout(state->config) ? &lvgl_font_google_sans_flex_22
+          : &lvgl_font_google_sans_flex_24, colors.on_surface);
   state->altitude = Label(location, "Altitude  --",
-      &lvgl_font_google_sans_flex_24, colors.on_surface);
+      UseCompactAppLayout(state->config) ? &lvgl_font_google_sans_flex_22
+          : &lvgl_font_google_sans_flex_24, colors.on_surface);
   state->speed = Label(location, "Speed  --",
-      &lvgl_font_google_sans_flex_24, colors.on_surface);
+      UseCompactAppLayout(state->config) ? &lvgl_font_google_sans_flex_22
+          : &lvgl_font_google_sans_flex_24, colors.on_surface);
   if (!state->location_status || !state->latitude || !state->longitude ||
       !state->altitude || !state->speed) {
     return false;
   }
-  lv_obj_set_pos(state->location_status, 22, 18);
-  lv_obj_set_pos(state->latitude, 22, 58);
-  lv_obj_set_pos(state->longitude, 22, 99);
-  lv_obj_set_pos(state->altitude, 22, 140);
-  lv_obj_set_pos(state->speed, 22, 181);
+  lv_obj_set_pos(state->location_status, CompassSize(22, 16), CompassSize(18, 8));
+  lv_obj_set_pos(state->latitude, CompassSize(22, 16), CompassSize(58, 38));
+  lv_obj_set_pos(state->longitude, CompassSize(22, 16), CompassSize(99, 68));
+  lv_obj_set_pos(state->altitude, CompassSize(22, 16), CompassSize(140, 98));
+  lv_obj_set_pos(state->speed, CompassSize(22, 16), CompassSize(181, 128));
   for (auto* label : {state->latitude, state->longitude, state->altitude,
            state->speed}) {
     lv_obj_set_width(label, width - 44);
@@ -869,6 +905,9 @@ lv_obj_t* CreateCompassView(lv_obj_t* parent, const app::AppEntry& app_entry,
   lv_obj_center(root);
   lv_obj_add_event_cb(root, DeleteView, LV_EVENT_DELETE, state);
   state->root = root;
+  RegisterEncoderNavigationScope(root);
+  const bool compact = UseCompactAppLayout(config);
+  const int content_top = compact ? 112 : kContentTop;
   lv_obj_t* menu = lv_button_create(root);
   if (menu == nullptr) {
     lv_obj_delete(root);
@@ -876,11 +915,12 @@ lv_obj_t* CreateCompassView(lv_obj_t* parent, const app::AppEntry& app_entry,
   }
   lv_obj_remove_style_all(menu);
   lv_obj_add_flag(menu, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_size(menu, 72, 72);
-  lv_obj_set_pos(menu, 20, kHeaderTop - 2);
+  lv_obj_set_size(menu, compact ? 52 : 72, compact ? 52 : 72);
+  lv_obj_set_pos(menu, 20, compact ? 48 : kHeaderTop - 2);
   ApplyCircularIconButtonFeedback(menu);
   lv_obj_t* menu_icon = Label(menu, icon::kMenu,
-      &lvgl_font_material_symbols_56, colors.on_surface);
+      compact ? &lvgl_font_material_symbols_32 : &lvgl_font_material_symbols_56,
+      colors.on_surface);
   if (!menu_icon || !AddPressCancelOnLeave(menu)) {
     lv_obj_delete(root);
     return nullptr;
@@ -895,8 +935,8 @@ lv_obj_t* CreateCompassView(lv_obj_t* parent, const app::AppEntry& app_entry,
       return nullptr;
     }
     lv_obj_remove_style_all(state->tabs[i]);
-    lv_obj_set_size(state->tabs[i], tab_width, 64);
-    lv_obj_set_pos(state->tabs[i], 104 + i * tab_width, kHeaderTop);
+    lv_obj_set_size(state->tabs[i], tab_width, compact ? 52 : 64);
+    lv_obj_set_pos(state->tabs[i], 104 + i * tab_width, compact ? 48 : kHeaderTop);
     state->tab_labels[i] = Label(state->tabs[i], i == 0 ? app_entry.title : "Level",
         &lvgl_font_google_sans_flex_32,
         i == 0 ? colors.on_surface : colors.on_surface_variant);
@@ -921,18 +961,19 @@ lv_obj_t* CreateCompassView(lv_obj_t* parent, const app::AppEntry& app_entry,
     lv_obj_add_event_cb(state->tabs[i], SelectTab, LV_EVENT_CLICKED, state);
   }
 
-  lv_obj_t* body = lv_obj_create(root);
+  lv_obj_t* body = HasEncoderNavigation(config)
+      ? CreateEncoderNavigationScrollArea(root) : lv_obj_create(root);
   if (body == nullptr) {
     lv_obj_delete(root);
     return nullptr;
   }
   StyleContainer(body, colors.surface, 0);
-  lv_obj_set_pos(body, 24, kContentTop);
+  lv_obj_set_pos(body, 24, content_top);
   const int body_width = config.width - 48;
-  const int body_height = config.height - kContentTop - 24;
+  const int body_height = config.height - content_top - (compact ? 12 : 24);
   const bool landscape = config.width > config.height;
   lv_obj_set_size(body, body_width, body_height);
-  if (!landscape) {
+  if (!landscape || compact) {
     lv_obj_add_flag(body, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(body, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_AUTO);
@@ -953,7 +994,15 @@ lv_obj_t* CreateCompassView(lv_obj_t* parent, const app::AppEntry& app_entry,
   lv_obj_set_size(readout, panel_width, kReadoutHeight);
   StyleContainer(details, colors.surface, 0);
   lv_obj_set_size(details, panel_width, kGpsCardHeight);
-  if (landscape) {
+  if (compact) {
+    const int readout_top = landscape ? 12 : diameter + 12;
+    lv_obj_set_pos(compass, 0, 0);
+    lv_obj_set_pos(readout, landscape ? panel_width + 24 : 0, readout_top);
+    lv_obj_set_pos(details, landscape ? panel_width + 24 : 0,
+        readout_top + kReadoutHeight + 8);
+    // 眼镜配有 BHI260AP，但没有 GPS；隐藏不可用的位置卡片，为仪表读数保留空间。
+    if (config.gps == nullptr) lv_obj_add_flag(details, LV_OBJ_FLAG_HIDDEN);
+  } else if (landscape) {
     // 左侧仅保留仪表；右侧读数在 GPS 上方，按可用高度整体居中。
     const int gps_offset = std::min(kReadoutHeight + 14,
         std::max(104, body_height - kGpsCardHeight));
@@ -978,6 +1027,11 @@ lv_obj_t* CreateCompassView(lv_obj_t* parent, const app::AppEntry& app_entry,
       !CreateDetails(details, state, panel_width)) {
     lv_obj_delete(root);
     return nullptr;
+  }
+  if (compact) {
+    lv_obj_set_width(state->reference, panel_width);
+    lv_label_set_long_mode(state->reference, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(state->reference, LV_TEXT_ALIGN_CENTER, 0);
   }
   state->timer = lv_timer_create(Refresh, 100, state);
   if (state->timer == nullptr) {

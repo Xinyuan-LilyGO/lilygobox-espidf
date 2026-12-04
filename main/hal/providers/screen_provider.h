@@ -40,6 +40,12 @@ class ScreenProvider {
   virtual ~ScreenProvider() = default;
 
   /**
+   * @brief 获取屏幕接口中保留的触摸输入接口
+   * @return 默认返回当前屏幕接口，无触摸面板的设备应重写并返回 nullptr
+   */
+  virtual ScreenProvider* TouchProvider() { return this; }
+
+  /**
    * @brief 获取屏幕宽度
    * @return 屏幕宽度，单位为像素
    */

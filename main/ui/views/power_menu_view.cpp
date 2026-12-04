@@ -5,6 +5,7 @@
 
 #include <algorithm>
 
+#include "sdkconfig.h"
 #include "ui/haptic_feedback.h"
 #include "ui/input/back_navigation_controller.h"
 #include "ui/resources/fonts/font_assets.h"
@@ -14,11 +15,19 @@
 namespace lilygo_box::ui {
 namespace {
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kButtonSize = 84;
+constexpr int kButtonGap = 44;
+constexpr int kItemWidth = 120;
+constexpr int kItemHeight = 126;
+constexpr int kButtonLabelHeight = 28;
+#else
 constexpr int kButtonSize = 118;
 constexpr int kButtonGap = 62;
 constexpr int kItemWidth = 152;
 constexpr int kItemHeight = 172;
 constexpr int kButtonLabelHeight = 34;
+#endif
 
 struct PowerMenuDismissState {
   std::function<void()> callback;
@@ -27,6 +36,12 @@ struct PowerMenuDismissState {
   bool dismissed = false;
 };
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+const lv_font_t* Font24() { return &lvgl_font_google_sans_flex_22; }
+const lv_font_t* PowerFillIconFont56() {
+  return &lvgl_font_material_symbols_32;
+}
+#else
 /**
  * @brief 获取 24 号 Google Sans 字体
  * @return 字体指针
@@ -40,6 +55,7 @@ const lv_font_t* Font24() { return &lvgl_font_google_sans_flex_24; }
 const lv_font_t* PowerFillIconFont56() {
   return &lvgl_font_material_symbols_56;
 }
+#endif
 
 /**
  * @brief 清除对象背景、边框和内边距

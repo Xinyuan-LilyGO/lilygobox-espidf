@@ -11,12 +11,29 @@
 namespace lilygo_box::ui {
 
 constexpr int kBasicBodyTop = kDetailBodyTop;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kBasicSidePadding = 20;
+constexpr int kBasicRowHeight = 56;
+constexpr int kBasicSwitchRowWithSubtitleHeight = 76;
+constexpr int kBasicSectionHeight = 36;
+constexpr int kBasicSwitchWidth = 60;
+constexpr int kBasicSwitchHeight = 34;
+#else
 constexpr int kBasicSidePadding = 34;
 constexpr int kBasicRowHeight = 86;
 constexpr int kBasicSwitchRowWithSubtitleHeight = 120;
 constexpr int kBasicSectionHeight = 54;
 constexpr int kBasicSwitchWidth = 78;
 constexpr int kBasicSwitchHeight = 44;
+#endif
+
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kBasicSliderHeight = 82;
+constexpr int kBasicGroupGap = 16;
+#else
+constexpr int kBasicSliderHeight = 118;
+constexpr int kBasicGroupGap = 32;
+#endif
 
 using SettingsContentBuilder = bool (*)(lv_obj_t*, SettingsViewState*);
 

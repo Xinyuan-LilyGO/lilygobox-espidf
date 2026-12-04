@@ -4,6 +4,8 @@
 #include "ui/widgets/prompt/prompt_status.h"
 
 #include "ui/input/press_cancel.h"
+#include "ui/input/encoder_navigation.h"
+#include "ui/widgets/prompt/compact_prompt_layout.h"
 
 namespace lilygo_box::ui {
 namespace {
@@ -137,7 +139,29 @@ bool CreatePromptButton(lv_obj_t* parent, const PromptStatusConfig& config) {
 }  // namespace
 
 lv_obj_t* CreatePromptStatus(
-    lv_obj_t* parent, const PromptStatusConfig& config) {
+    lv_obj_t* parent, const PromptStatusConfig& requested_config) {
+  auto config = requested_config;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  if (parent != nullptr) {
+    lv_obj_update_layout(parent);
+    config.width = std::min(config.width, static_cast<int>(lv_obj_get_content_width(parent)));
+    config.height = std::min({config.height, 220, static_cast<int>(lv_obj_get_content_height(parent))});
+  }
+  config.horizontal_padding = std::min(config.horizontal_padding, 16);
+  config.icon_background_size = std::min(config.icon_background_size, 40);
+  config.icon_font = &lvgl_font_material_symbols_32;
+  config.spinner_size = std::min(config.spinner_size, 40);
+  config.spinner_arc_width = std::min(config.spinner_arc_width, 4);
+  config.visual_top = 0;
+  config.title_top = 48;
+  config.message_top = 82;
+  config.button_height = std::min(config.button_height, 44);
+  config.button_width = std::min(config.button_width, config.width - 32);
+  config.button_top = config.height - config.button_height - 4;
+  config.title_font = CompactPromptTextFont(config.title_font);
+  config.message_font = CompactPromptTextFont(config.message_font);
+  config.button_font = CompactPromptTextFont(config.button_font);
+#endif
   const int text_width = config.width - config.horizontal_padding * 2;
   if (parent == nullptr || config.width <= 0 || config.height <= 0 ||
       config.horizontal_padding < 0 || text_width <= 0 ||
@@ -171,6 +195,27 @@ lv_obj_t* CreatePromptStatus(
     lv_obj_delete(group);
     return nullptr;
   }
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_update_layout(group);
+  int content_bottom = 0;
+  lv_obj_t* button = nullptr;
+  for (uint32_t i = 0; i < lv_obj_get_child_count(group); ++i) {
+    auto* child = lv_obj_get_child(group, i);
+    if (lv_obj_check_type(child, &lv_button_class)) button = child;
+    else content_bottom = std::max(content_bottom,
+        static_cast<int>(lv_obj_get_y(child) + lv_obj_get_height(child)));
+  }
+  if (button != nullptr) {
+    lv_obj_set_y(button, std::max(config.button_top, content_bottom + 12));
+    content_bottom = lv_obj_get_y(button) + lv_obj_get_height(button);
+  }
+  if (content_bottom > config.height) {
+    lv_obj_add_flag(group, static_cast<lv_obj_flag_t>(
+        LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_WITH_ARROW));
+    lv_obj_set_scroll_dir(group, LV_DIR_VER);
+    RegisterEncoderNavigationControl(group);
+  }
+#endif
   return group;
 }
 

@@ -45,6 +45,16 @@ constexpr size_t kLogSourceCount = sizeof(kLogSources) / sizeof(kLogSources[0]);
 static_assert(kLogSourceCount == static_cast<size_t>(SettingsLogSource::kCount));
 constexpr size_t kLogLevelOptionCount =
     sizeof(kLogSources[0].options) / sizeof(kLogSources[0].options[0]);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kLogLevelRowHeight = 72;
+constexpr int kLogLevelValueWidth = 90;
+constexpr int kLogLevelSheetSideMargin = 20;
+constexpr int kLogLevelSheetBottomMargin = 12;
+constexpr int kLogLevelSheetRadius = 24;
+constexpr int kLogLevelSheetInnerPadding = 16;
+constexpr int kLogLevelOptionTop = 92;
+constexpr int kLogLevelOptionHeight = 46;
+#else
 constexpr int kLogLevelRowHeight = 104;
 constexpr int kLogLevelValueWidth = 110;
 constexpr int kLogLevelSheetSideMargin = 34;
@@ -53,6 +63,7 @@ constexpr int kLogLevelSheetRadius = 48;
 constexpr int kLogLevelSheetInnerPadding = 32;
 constexpr int kLogLevelOptionTop = 155;
 constexpr int kLogLevelOptionHeight = 78;
+#endif
 constexpr int kLogLevelSheetHeight =
     kLogLevelOptionTop +
     static_cast<int>(kLogLevelOptionCount) * kLogLevelOptionHeight +

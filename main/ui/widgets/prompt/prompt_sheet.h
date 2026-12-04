@@ -97,6 +97,15 @@ void AnimatePromptSheetIn(
     lv_obj_t* sheet, const PromptSheetConfig& config, uint32_t duration_ms);
 
 /**
+ * @brief 使用面板和遮罩的实际尺寸重新定位面板，并替换当前移动动画
+ * @param sheet 面板对象
+ * @param bottom_inset 面板底边到遮罩底边的距离，单位为像素
+ * @param duration_ms 移动动画时长，单位为毫秒
+ */
+void MovePromptSheetToBottom(
+    lv_obj_t* sheet, int bottom_inset, uint32_t duration_ms);
+
+/**
  * @brief 停止提示栏当前的垂直移动动画
  * @param sheet 提示栏面板对象
  */

@@ -203,9 +203,6 @@ bool TDisplayP4Device::EnterDeviceSleep(bool deep_sleep) {
   }
 #endif
   if (!driver_.PrepareDriversForPowerOff()) {
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2)
-    p4_v2_fast_charge::Start();
-#endif
     return false;
   }
 #if defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2)

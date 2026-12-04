@@ -29,7 +29,7 @@ bool HasPointerExceededDragThreshold(const PressCancelState& state) {
   }
 
   lv_indev_t* indev = lv_indev_active();
-  if (indev == nullptr) {
+  if (indev == nullptr || lv_indev_get_type(indev) == LV_INDEV_TYPE_ENCODER) {
     return false;
   }
 
@@ -54,6 +54,14 @@ void PressCancelOnLeaveEventCallback(lv_event_t* event) {
   const lv_event_code_t code = lv_event_get_code(event);
   if (code == LV_EVENT_DELETE) {
     delete state;
+    return;
+  }
+
+  // 编码器激活不带指针坐标，命中测试会误取消原点以外控件的确认操作。
+  auto* input = lv_indev_active();
+  if (input != nullptr && lv_indev_get_type(input) == LV_INDEV_TYPE_ENCODER) {
+    state->cancelled = false;
+    state->has_start_point = false;
     return;
   }
 
@@ -141,6 +149,7 @@ bool IsPointerInsideObject(lv_obj_t* object) {
   if (indev == nullptr) {
     return false;
   }
+  if (lv_indev_get_type(indev) == LV_INDEV_TYPE_ENCODER) return true;
 
   lv_point_t point = {};
   lv_indev_get_point(indev, &point);

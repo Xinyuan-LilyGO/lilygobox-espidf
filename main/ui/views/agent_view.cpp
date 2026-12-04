@@ -12,10 +12,13 @@
 #include "app/app_connection.h"
 #include "app/voice_bridge.h"
 #include "ui/haptic_feedback.h"
+#include "ui/input/back_navigation_controller.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/resources/images/image_assets.h"
 #include "ui/theme/theme_provider.h"
+#include "ui/views/app_view_layout.h"
 #include "ui/widgets/navigation_drawer.h"
 #include "ui/widgets/shared_keyboard.h"
 
@@ -149,7 +152,8 @@ void UpdateLayout(AgentViewState* state) {
   state->keyboard_inset = inset;
   const int bottom_gap = inset > 0 ? 8 : std::clamp(state->config.height / 32, 16, 40);
   const int composer_y = state->config.height - inset - state->composer_height - bottom_gap;
-  const bool show_header = composer_y >= state->chat_top;
+  const bool show_header = composer_y >= state->chat_top +
+      (UseCompactAppLayout(state->config) ? 80 : 0);
   const int timeline_y = show_header ? state->chat_top : lv_obj_get_y(state->header);
   Show(state->header, show_header);
   lv_obj_set_y(state->timeline, timeline_y);
@@ -200,7 +204,7 @@ lv_obj_t* CreateChatBubble(lv_obj_t* parent, const AgentViewState* state,
                            const char* text, bool outgoing, const char* error = "") {
   const auto& colors = theme::GetThemeColors(state->config.theme_provider);
   const int max_width = state->config.width * 78 / 100;
-  constexpr int pad_x = 18;
+  const int pad_x = UseCompactAppLayout(state->config) ? 12 : 18;
   lv_obj_t* bubble;
   if (error[0] != '\0' && text[0] != '\0') {
     bubble = FlatContainer(parent);
@@ -225,7 +229,7 @@ lv_obj_t* CreateChatBubble(lv_obj_t* parent, const AgentViewState* state,
   lv_obj_set_style_bg_opa(bubble, LV_OPA_COVER, 0);
   lv_obj_set_style_radius(bubble, 20, 0);
   lv_obj_set_style_pad_hor(bubble, pad_x, 0);
-  lv_obj_set_style_pad_ver(bubble, 12, 0);
+  lv_obj_set_style_pad_ver(bubble, UseCompactAppLayout(state->config) ? 8 : 12, 0);
   lv_obj_add_flag(bubble, LV_OBJ_FLAG_EVENT_BUBBLE);
   if (error[0] == '\0' || text[0] == '\0') UpdateBubbleRadius(bubble);
   return bubble;
@@ -414,8 +418,10 @@ lv_obj_t* CreateAgentView(lv_obj_t* parent, const app::AppEntry& app_entry,
   lv_obj_set_size(root, config.width, config.height);
   lv_obj_set_style_bg_color(root, lv_color_hex(colors.surface), 0);
   lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+  RegisterEncoderNavigationScope(root);
 
-  const bool compact = config.width < 360 || config.height < 480;
+  const bool compact = UseCompactAppLayout(config) ||
+      config.width < 360 || config.height < 480;
   const int header_y = config.height < 480 ? 50 : 64;
   const int menu_size = compact ? 52 : 68;
   const int avatar_size = compact ? 46 : 68;
@@ -459,7 +465,11 @@ lv_obj_t* CreateAgentView(lv_obj_t* parent, const app::AppEntry& app_entry,
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
   }
 
-  state->timeline = FlatContainer(root);
+  state->timeline = HasEncoderNavigation(config)
+      ? CreateEncoderNavigationScrollArea(root) : FlatContainer(root);
+  if (HasEncoderNavigation(config)) {
+    lv_obj_remove_style_all(state->timeline);
+  }
   lv_obj_set_pos(state->timeline, kSidePad, state->chat_top);
   lv_obj_set_width(state->timeline, config.width - kSidePad * 2);
   lv_obj_add_flag(state->timeline, LV_OBJ_FLAG_SCROLLABLE);
@@ -549,6 +559,19 @@ lv_obj_t* CreateAgentView(lv_obj_t* parent, const app::AppEntry& app_entry,
   };
   lv_obj_add_event_cb(state->input, sync_keyboard_layout, LV_EVENT_FOCUSED, state);
   lv_obj_add_event_cb(state->input, sync_keyboard_layout, LV_EVENT_DEFOCUSED, state);
+  lv_obj_add_event_cb(state->input, sync_keyboard_layout, LV_EVENT_CANCEL, state);
+  if (!RegisterConditionalBackNavigationHandler(root, [state]() {
+        if (HasEncoderNavigation(state->config) && state->keyboard != nullptr &&
+            !lv_obj_has_flag(state->keyboard, LV_OBJ_FLAG_HIDDEN)) {
+          DismissKeyboard(state);
+          return true;
+        }
+        return false;
+      })) {
+    lv_obj_delete(root);
+    delete state;
+    return nullptr;
+  }
   lv_obj_add_event_cb(root, [](lv_event_t* event) {
     auto* view = static_cast<AgentViewState*>(lv_event_get_user_data(event));
     if (view->timer != nullptr) lv_timer_delete(view->timer);

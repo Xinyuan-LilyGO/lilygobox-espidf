@@ -23,6 +23,16 @@ constexpr uint32_t kOtgRefreshPeriodMs = 500;
 constexpr uint32_t kKeyboardExpansionRefreshPeriodMs = 100;
 constexpr char kKeyboardExpansionSubtitle[] =
     "Automatically use keyboard expansion hardware when connected.";
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kKeyboardExpansionPromptSideMargin = 20;
+constexpr int kKeyboardExpansionPromptBottomMargin = 12;
+constexpr int kKeyboardExpansionPromptRadius = 24;
+constexpr int kKeyboardExpansionNotFoundPromptHeight = 220;
+constexpr int kKeyboardExpansionFailurePromptHeight = 320;
+constexpr int kKeyboardExpansionPromptInnerPadding = 16;
+constexpr int kKeyboardExpansionPromptButtonHeight = 48;
+constexpr int kKeyboardExpansionPromptButtonRadius = 16;
+#else
 constexpr int kKeyboardExpansionPromptSideMargin = 34;
 constexpr int kKeyboardExpansionPromptBottomMargin = 32;
 constexpr int kKeyboardExpansionPromptRadius = 48;
@@ -31,6 +41,7 @@ constexpr int kKeyboardExpansionFailurePromptHeight = 520;
 constexpr int kKeyboardExpansionPromptInnerPadding = 32;
 constexpr int kKeyboardExpansionPromptButtonHeight = 74;
 constexpr int kKeyboardExpansionPromptButtonRadius = 24;
+#endif
 
 void PlaySettingsHapticPreview(SettingsViewState* state) {
   if (state == nullptr || !state->haptics_enabled ||

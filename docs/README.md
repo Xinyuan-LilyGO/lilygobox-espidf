@@ -1,5 +1,6 @@
-# Project Documentation
+# 项目文档
 
-- [Code comments](comments.md): file headers, API comments, and logging guidance.
-- [Commit messages](commit_messages.md): English commit title and change-list format.
+- [代码注释规范](comments.md)：文件头、接口注释与错误日志规范。
+- [提交信息规范](commit_messages.md)：英文提交标题与变更列表格式约定。
 - [内存分配管理](memory-management.md)：PSRAM 分配、任务栈限制、失败处理和统一回收约定。
+- [电源管理、关机与重启](power-management.md)：3.3V 上拉残压约束、I2C 防锁死规则及关机/重启标准流程。

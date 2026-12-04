@@ -63,7 +63,13 @@ void UpdateCredentialActionButton(lv_obj_t* button, bool connected) {
   lv_label_set_text(label, text);
   lv_obj_update_layout(label);
   lv_obj_set_width(
-      button, std::max(142, static_cast<int>(lv_obj_get_width(label)) + 64));
+      button, std::max(
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+          116, static_cast<int>(lv_obj_get_width(label)) + 24
+#else
+          142, static_cast<int>(lv_obj_get_width(label)) + 64
+#endif
+          ));
   lv_obj_center(label);
   const auto& colors = theme::FixedColors();
   const auto background =
@@ -86,7 +92,11 @@ lv_obj_t* CreateCredentialActionButton(lv_obj_t* parent, bool connected) {
   lv_obj_remove_flag(button, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_remove_flag(button, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
   lv_obj_add_flag(button, LV_OBJ_FLAG_GESTURE_BUBBLE);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_set_size(button, 116, 44);
+#else
   lv_obj_set_size(button, 142, 62);
+#endif
   lv_obj_align(button, LV_ALIGN_RIGHT_MID, -kBasicSidePadding, 0);
   lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_STATE_PRESSED);
@@ -738,12 +748,21 @@ bool CreateSliderRow(lv_obj_t* parent, const char* icon_text, const char* title,
   if (label == nullptr) {
     return false;
   }
-  constexpr int kSliderSidePadding = 50;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kSliderSidePadding = 28;
+  constexpr int kSliderIconSize = 32;
+  constexpr int kSliderTitleGap = 8;
+  constexpr int kSliderIconTopOffset = -2;
+  constexpr int kSliderBarTopOffset = 36;
+  constexpr int kSliderBarHeight = 24;
+#else
+constexpr int kSliderSidePadding = 50;
   constexpr int kSliderIconSize = 42;
   constexpr int kSliderTitleGap = 12;
   constexpr int kSliderIconTopOffset = -4;
   constexpr int kSliderBarTopOffset = 48;
   constexpr int kSliderBarHeight = 38;
+#endif
   lv_obj_align(label, LV_ALIGN_TOP_LEFT,
       kSliderSidePadding + kSliderIconSize + kSliderTitleGap, y);
 

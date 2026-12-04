@@ -81,9 +81,16 @@ NavigationDrawerConfig MakeNavigationDrawerConfig(
   config.screen_width = width;
   config.screen_height = height;
   config.title = title;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  config.width_percent = 60;
+  config.title_font = &lvgl_font_google_sans_flex_28;
+  config.item_font = &lvgl_font_google_sans_flex_22;
+  config.icon_font = &lvgl_font_material_symbols_32;
+#else
   config.title_font = &lvgl_font_google_sans_flex_36;
   config.item_font = &lvgl_font_google_sans_flex_28;
   config.icon_font = &lvgl_font_material_symbols_44;
+#endif
   return config;
 }
 
@@ -236,6 +243,18 @@ lv_obj_t* CreateNavigationDrawerItem(NavigationDrawerState* state,
 
   lv_obj_t* icon = CreateLabel(
       row, symbol, state->config.icon_color, state->config.icon_font);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  if (icon != nullptr) {
+    lv_obj_align(icon, LV_ALIGN_LEFT_MID, 20, 0);
+  }
+  lv_obj_t* label = CreateLabel(
+      row, text, state->config.primary_text_color, state->config.item_font);
+  if (label != nullptr) {
+    lv_obj_set_width(label, drawer_width - 80);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, 64, 0);
+  }
+#else
   if (icon != nullptr) {
     lv_obj_align(icon, LV_ALIGN_LEFT_MID, 34, 0);
   }
@@ -246,6 +265,7 @@ lv_obj_t* CreateNavigationDrawerItem(NavigationDrawerState* state,
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
     lv_obj_align(label, LV_ALIGN_LEFT_MID, 94, 0);
   }
+#endif
   return row;
 }
 

@@ -25,6 +25,7 @@ struct DeviceProviderContext {
   RtcProvider* rtc = nullptr;
   RadioProvider* radio = nullptr;
   KeyboardExpansionProvider* keyboard_expansion = nullptr;
+  EncoderProvider* encoder = nullptr;
   OtgProvider* otg = nullptr;
   // Air 板 NFC 读卡器接口，其他设备保持为空。
   NfcProvider* nfc = nullptr;

@@ -46,7 +46,9 @@
 #include "lwip/sockets.h"
 #include "mbedtls/sha256.h"
 
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+#include "device/t_glasses_p4/driver.h"
+#elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
 #include "device/t_display_p4_air/driver.h"
 #elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4)
 #include "device/t_display_p4/driver.h"
@@ -64,7 +66,11 @@ constexpr const char* NormalizeDeviceVersion(const char* version) {
   return version != nullptr && version[0] == 'v' ? version + 1 : version;
 }
 
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr char kCurrentDeviceId[] = "t-glasses-p4";
+constexpr const char* kCurrentDeviceVersion = NormalizeDeviceVersion(
+    lilygo_device_driver::t_glasses_p4::device::kDeviceModelInfo.version);
+#elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
 constexpr char kCurrentDeviceId[] = "t-display-p4-air";
 constexpr const char* kCurrentDeviceVersion = NormalizeDeviceVersion(
     lilygo_device_driver::t_display_p4_air::device::kDeviceModelInfo.version);
@@ -99,7 +105,8 @@ constexpr char kPendingUpdatePath[] = "/littlefs/lilygobox/ota/pending-update";
 constexpr char kMainFirmwareProjectName[] = "lilygobox-espidf";
 constexpr char kWirelessFirmwareProjectName[] = "network_adapter";
 // 当前 ESP-Hosted 接口不提供协处理器芯片修订号，使用各板型固定的修订号。
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) || \
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) || \
     (defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) && \
         defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2))
 constexpr esp_chip_id_t kExpectedWirelessChipId = ESP_CHIP_ID_ESP32C5;
@@ -149,7 +156,8 @@ constexpr const char* kCurrentReleaseChannel =
     ReleaseChannelName(kReleaseChannel);
 
 #if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) || \
-    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
 /**
  * @brief 获取指定发布频道的 GitHub Manifest 地址
  * @param channel 发布频道
@@ -158,7 +166,11 @@ constexpr const char* kCurrentReleaseChannel =
 constexpr const char* ManifestGithubUrl(ReleaseChannel channel) {
   switch (channel) {
     case ReleaseChannel::kAlpha:
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+      return "https://github.com/Xinyuan-LilyGO/lilygobox-espidf/"
+             "releases/download/ota-alpha/"
+             "lilygobox-t-glasses-p4-ota-manifest-alpha-v2.json";
+#elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
       return "https://github.com/Xinyuan-LilyGO/lilygobox-espidf/"
              "releases/download/ota-alpha/"
              "lilygobox-t-display-p4-air-ota-manifest-alpha-v2.json";
@@ -168,7 +180,11 @@ constexpr const char* ManifestGithubUrl(ReleaseChannel channel) {
              "lilygobox-t-display-p4-ota-manifest-alpha-v2.json";
 #endif
     case ReleaseChannel::kBeta:
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+      return "https://github.com/Xinyuan-LilyGO/lilygobox-espidf/"
+             "releases/download/ota-beta/"
+             "lilygobox-t-glasses-p4-ota-manifest-beta-v2.json";
+#elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
       return "https://github.com/Xinyuan-LilyGO/lilygobox-espidf/"
              "releases/download/ota-beta/"
              "lilygobox-t-display-p4-air-ota-manifest-beta-v2.json";
@@ -178,7 +194,11 @@ constexpr const char* ManifestGithubUrl(ReleaseChannel channel) {
              "lilygobox-t-display-p4-ota-manifest-beta-v2.json";
 #endif
     case ReleaseChannel::kStable:
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+      return "https://github.com/Xinyuan-LilyGO/lilygobox-espidf/"
+             "releases/download/ota-stable/"
+             "lilygobox-t-glasses-p4-ota-manifest-stable-v2.json";
+#elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
       return "https://github.com/Xinyuan-LilyGO/lilygobox-espidf/"
              "releases/download/ota-stable/"
              "lilygobox-t-display-p4-air-ota-manifest-stable-v2.json";
@@ -199,7 +219,11 @@ constexpr const char* ManifestGithubUrl(ReleaseChannel channel) {
 constexpr const char* ManifestProxyUrl(ReleaseChannel channel) {
   switch (channel) {
     case ReleaseChannel::kAlpha:
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+      return "https://gh-proxy.com/https://github.com/Xinyuan-LilyGO/"
+             "lilygobox-espidf/releases/download/ota-alpha/"
+             "lilygobox-t-glasses-p4-ota-manifest-alpha-v2.json";
+#elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
       return "https://gh-proxy.com/https://github.com/Xinyuan-LilyGO/"
              "lilygobox-espidf/releases/download/ota-alpha/"
              "lilygobox-t-display-p4-air-ota-manifest-alpha-v2.json";
@@ -209,7 +233,11 @@ constexpr const char* ManifestProxyUrl(ReleaseChannel channel) {
              "lilygobox-t-display-p4-ota-manifest-alpha-v2.json";
 #endif
     case ReleaseChannel::kBeta:
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+      return "https://gh-proxy.com/https://github.com/Xinyuan-LilyGO/"
+             "lilygobox-espidf/releases/download/ota-beta/"
+             "lilygobox-t-glasses-p4-ota-manifest-beta-v2.json";
+#elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
       return "https://gh-proxy.com/https://github.com/Xinyuan-LilyGO/"
              "lilygobox-espidf/releases/download/ota-beta/"
              "lilygobox-t-display-p4-air-ota-manifest-beta-v2.json";
@@ -219,7 +247,11 @@ constexpr const char* ManifestProxyUrl(ReleaseChannel channel) {
              "lilygobox-t-display-p4-ota-manifest-beta-v2.json";
 #endif
     case ReleaseChannel::kStable:
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+      return "https://gh-proxy.com/https://github.com/Xinyuan-LilyGO/"
+             "lilygobox-espidf/releases/download/ota-stable/"
+             "lilygobox-t-glasses-p4-ota-manifest-stable-v2.json";
+#elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
       return "https://gh-proxy.com/https://github.com/Xinyuan-LilyGO/"
              "lilygobox-espidf/releases/download/ota-stable/"
              "lilygobox-t-display-p4-air-ota-manifest-stable-v2.json";

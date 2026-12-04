@@ -13,6 +13,7 @@ struct LockScreenViewOptions {
   const char* time_text = "09:15";
   const char* date_text = "June 21th";
   const char* week_text = "Sat";
+  bool encoder_navigation = false;
 };
 
 /**

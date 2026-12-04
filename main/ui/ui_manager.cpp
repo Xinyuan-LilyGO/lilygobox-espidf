@@ -15,9 +15,11 @@
 #include "app/network_monitor.h"
 #include "app/storage/input_method_storage.h"
 #include "hal/providers/keyboard_expansion_provider.h"
+#include "hal/lvgl_port.h"
 #include "ui/app_view_factory.h"
 #include "ui/haptic_feedback.h"
 #include "ui/input/edge_swipe_indicator.h"
+#include "ui/input/back_navigation_controller.h"
 #include "ui/input/press_cancel.h"
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
@@ -36,6 +38,24 @@ namespace {
 
 constexpr int kHorizontalPadding = 10;
 constexpr int kClockTop = 90;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kAppIconSize = 68;
+constexpr int kIconCellExtraWidth = 8;
+constexpr int kIconPressedMargin = 4;
+constexpr int kIconPressedShrink = 6;
+constexpr int kIconRadius = 18;
+constexpr int kInnerIconSurfaceSize = 56;
+constexpr int kInnerIconSurfacePressedShrink = 4;
+constexpr int kInnerIconSurfaceInset =
+    (kAppIconSize - kInnerIconSurfaceSize) / 2;
+constexpr int kInnerIconSurfaceRadius = kIconRadius - kInnerIconSurfaceInset;
+constexpr int kInnerImageOffsetX = -1;
+constexpr int kInnerImageOffsetY = -2;
+constexpr uint32_t kIconPressAnimationMs = 90;
+constexpr uint32_t kIconReleaseAnimationMs = 100;
+constexpr int kIconLabelGap = 4;
+constexpr int kIconLabelHeight = 26;
+#else
 constexpr int kAppIconSize = 98;
 constexpr int kIconCellExtraWidth = 12;
 constexpr int kIconPressedMargin = 5;
@@ -52,6 +72,7 @@ constexpr uint32_t kIconPressAnimationMs = 90;
 constexpr uint32_t kIconReleaseAnimationMs = 100;
 constexpr int kIconLabelGap = 6;
 constexpr int kIconLabelHeight = 34;
+#endif
 constexpr int kHomeAppColumns = 4;
 constexpr int kDockColumns = 3;
 constexpr int kAppRowGap = 20;
@@ -973,6 +994,73 @@ bool UiManager::Init(hal::ScreenProvider* screen, hal::LvglPort* lvgl_port,
   lv_obj_set_style_pad_all(root_screen_, 0, LV_PART_MAIN);
   InitializeEdgeSwipeIndicator(
       lvgl_port_, [this]() { HandleEdgeSwipeBackRequest(); });
+  if (lvgl_port_ != nullptr && lvgl_port_->encoder_group() != nullptr) {
+    lvgl_port_->SetEncoderCallbacks(
+        [this]() {
+          // 启动背景不包含控件，通过导航范围限制焦点向底层页面穿透。
+          RegisterEncoderNavigationScope(startup_background_);
+          RegisterEncoderNavigationScope(startup_screen_);
+          const bool synced = encoder_navigation_.Sync(
+              lvgl_port_->encoder_group(), root_screen_);
+          if (lock_screen_ != nullptr &&
+              encoder_navigation_.active_scope() == lock_screen_) {
+            lv_group_set_editing(lvgl_port_->encoder_group(), true);
+          }
+          return synced;
+        },
+        [this]() {
+          if (power_menu_ == nullptr &&
+              (startup_screen_ != nullptr || startup_background_ != nullptr ||
+                  first_boot_welcome_screen_ != nullptr ||
+                  lock_screen_ != nullptr))
+            return;
+          if (!RequestBackNavigation(encoder_navigation_.active_scope())) {
+            HandleEdgeSwipeBackRequest();
+          }
+        },
+        [this]() {
+          if (power_menu_ == nullptr && lock_screen_ != nullptr &&
+              encoder_navigation_.active_scope() == lock_screen_) {
+            encoder_sleep_requested_.store(true);
+            return true;
+          }
+          return false;
+        },
+        [this](bool active, int32_t position) {
+          if (power_menu_ != nullptr || lock_screen_ == nullptr ||
+              encoder_navigation_.active_scope() != lock_screen_) {
+            encoder_lock_drag_active_ = false;
+            encoder_lock_drag_ready_ = false;
+            return false;
+          }
+          if (active) {
+            if (!encoder_lock_drag_active_) {
+              encoder_lock_drag_active_ = true;
+              encoder_lock_drag_start_pos_ = position;
+              encoder_lock_drag_ready_ = false;
+            } else {
+              const int32_t delta = position >= encoder_lock_drag_start_pos_
+                                        ? position - encoder_lock_drag_start_pos_
+                                        : encoder_lock_drag_start_pos_ - position;
+              const int height = lv_obj_get_height(lock_screen_);
+              const int offset =
+                  -std::min(height, static_cast<int>((delta * height) / 60));
+              ::lilygo_box::ui::SetLockScreenDragOffset(lock_screen_, offset);
+              encoder_lock_drag_ready_ = delta >= 25;
+            }
+          } else if (encoder_lock_drag_active_) {
+            encoder_lock_drag_active_ = false;
+            if (encoder_lock_drag_ready_) {
+              encoder_lock_drag_ready_ = false;
+              encoder_unlock_requested_.store(true);
+            } else {
+              encoder_lock_drag_ready_ = false;
+              ::lilygo_box::ui::StartLockScreenResetAnimation(lock_screen_);
+            }
+          }
+          return true;
+        });
+  }
   lv_obj_add_event_cb(root_screen_, RootLayoutRefreshEventCallback,
       LV_EVENT_SIZE_CHANGED, this);
   lv_obj_add_event_cb(
@@ -1232,6 +1320,10 @@ bool UiManager::ShowLockScreen() {
   }
 
   RefreshSystemStatusNow();
+  encoder_unlock_requested_.store(false);
+  encoder_sleep_requested_.store(false);
+  encoder_lock_drag_active_ = false;
+  encoder_lock_drag_ready_ = false;
   if (local_firmware_prompt_.overlay != nullptr) {
     lv_obj_add_flag(local_firmware_prompt_.overlay, LV_OBJ_FLAG_HIDDEN);
     ClosePromptDialog(&local_firmware_prompt_);
@@ -1253,11 +1345,21 @@ bool UiManager::ShowLockScreen() {
       .time_text = clock_time_text_,
       .date_text = home_date_text_,
       .week_text = home_week_text_,
+      .encoder_navigation =
+          lvgl_port_ != nullptr && lvgl_port_->encoder_group() != nullptr,
   };
   lock_screen_ = CreateLockScreenView(root_screen_, options);
   if (lock_screen_ == nullptr) {
     return false;
   }
+
+  lv_obj_add_event_cb(
+      lock_screen_,
+      [](lv_event_t* event) {
+        auto* self = static_cast<UiManager*>(lv_event_get_user_data(event));
+        self->encoder_unlock_requested_.store(true);
+      },
+      LV_EVENT_READY, this);
 
   ::lilygo_box::ui::SetLockScreenDragOffset(lock_screen_, 0);
   status_bar_.MoveToTop();
@@ -1272,6 +1374,10 @@ void UiManager::HideLockScreen() {
 
   lv_obj_delete(lock_screen_);
   lock_screen_ = nullptr;
+  encoder_unlock_requested_.store(false);
+  encoder_sleep_requested_.store(false);
+  encoder_lock_drag_active_ = false;
+  encoder_lock_drag_ready_ = false;
   NotifyLockScreenVisibilityChanged(false);
   RefreshLocalFirmwarePrompt();
 }
@@ -1826,11 +1932,20 @@ void UiManager::RelayoutForScreenSize() {
         .time_text = clock_time_text_,
         .date_text = home_date_text_,
         .week_text = home_week_text_,
+        .encoder_navigation =
+            lvgl_port_ != nullptr && lvgl_port_->encoder_group() != nullptr,
     };
     lv_obj_t* replacement = CreateLockScreenView(root_screen_, options);
     if (replacement != nullptr) {
       lv_obj_delete(lock_screen_);
       lock_screen_ = replacement;
+      lv_obj_add_event_cb(
+          lock_screen_,
+          [](lv_event_t* event) {
+            auto* self = static_cast<UiManager*>(lv_event_get_user_data(event));
+            self->encoder_unlock_requested_.store(true);
+          },
+          LV_EVENT_READY, this);
     } else {
       // 重建失败也保持锁屏覆盖新尺寸，不能因旋转隐式解锁。
       lv_obj_set_size(lock_screen_, new_width, new_height);
@@ -1861,6 +1976,16 @@ lv_obj_t* UiManager::CreateLauncher(lv_obj_t* parent) {
 
   WallpaperObjects wallpaper;
   CreateWallpaperObjects(launcher, LayoutWidth(), LayoutHeight(), &wallpaper);
+  RegisterEncoderNavigationScope(launcher);
+  if (lvgl_port_ != nullptr && lvgl_port_->encoder_group() != nullptr &&
+      std::min(LayoutWidth(), LayoutHeight()) <= 640) {
+    if (CreateCompactEncoderLauncher(launcher) == nullptr) {
+      lv_obj_delete(launcher);
+      return nullptr;
+    }
+    launcher_wallpaper_ = wallpaper;
+    return launcher;
+  }
 
   page_scroller_ = CreatePageScroller(launcher);
   if (page_scroller_ == nullptr) {
@@ -1882,6 +2007,84 @@ lv_obj_t* UiManager::CreateLauncher(lv_obj_t* parent) {
   UpdatePageIndicator(0);
   launcher_wallpaper_ = wallpaper;
   return launcher;
+}
+
+bool UiManager::IsAppAvailable(const app::AppEntry& entry) const {
+  return !(IsId(entry.id, "gps") && gps_provider_ == nullptr) &&
+         !(IsId(entry.id, "nfc") && nfc_provider_ == nullptr) &&
+         !(IsId(entry.id, "keyboard_expansion") &&
+             keyboard_expansion_provider_ == nullptr);
+}
+
+lv_obj_t* UiManager::CreateCompactEncoderLauncher(lv_obj_t* launcher) {
+  // 640×400 横屏采用左时钟日期卡片 + 右三列可滚动小图标网格；
+  // 旋转为竖屏时自动改为上时钟日期 + 下方网格。
+  const bool landscape = LayoutWidth() > LayoutHeight();
+  const int clock_x = 18;
+  const int clock_y = landscape ? 72 : 44;
+  home_time_label_ = CreateLabel(launcher, clock_time_text_,
+      lv_color_hex(theme::FixedColors().home_content));
+  if (home_time_label_ == nullptr) return nullptr;
+  SetTextStyle(home_time_label_,
+      lv_color_hex(theme::FixedColors().home_content),
+      &lvgl_font_google_sans_flex_64);
+  lv_obj_set_size(home_time_label_, 220, 68);
+  lv_obj_set_pos(home_time_label_, clock_x, clock_y);
+
+  home_date_label_ = CreateLabel(launcher, home_date_text_,
+      lv_color_hex(theme::FixedColors().home_content));
+  if (home_date_label_ == nullptr) return nullptr;
+  SetTextStyle(home_date_label_,
+      lv_color_hex(theme::FixedColors().home_content), Font24());
+  lv_obj_set_style_text_opa(home_date_label_, 220, LV_PART_MAIN);
+  lv_obj_set_pos(home_date_label_, clock_x + 4, clock_y + 74);
+
+  home_week_label_ = CreateLabel(launcher, home_week_text_,
+      lv_color_hex(theme::FixedColors().home_content));
+  if (home_week_label_ == nullptr) return nullptr;
+  SetTextStyle(home_week_label_,
+      lv_color_hex(theme::FixedColors().home_content), Font24());
+  lv_obj_set_style_text_opa(home_week_label_, 220, LV_PART_MAIN);
+  lv_obj_set_pos(home_week_label_, clock_x + 4, clock_y + 104);
+
+  const int grid_x = landscape ? 240 : 0;
+  const int grid_y = landscape ? 42 : 182;
+  const int grid_width = LayoutWidth() - grid_x;
+  const int grid_height = LayoutHeight() - grid_y;
+  auto* grid = lv_obj_create(launcher);
+  if (grid == nullptr) return nullptr;
+  MakeTransparent(grid);
+  lv_obj_set_pos(grid, grid_x, grid_y);
+  lv_obj_set_size(grid, grid_width, grid_height);
+  lv_obj_set_style_pad_all(grid, 6, 0);
+  lv_obj_set_scroll_dir(grid, LV_DIR_VER);
+  lv_obj_set_scrollbar_mode(grid, LV_SCROLLBAR_MODE_AUTO);
+  const int columns = std::max(1, (grid_width - 12) / 112);
+  const int cell_width = (grid_width - 12) / columns;
+  size_t index = 0;
+  button_context_count_ = 0;
+  dock_button_context_count_ = 0;
+  for (const auto* catalog :
+      {&app::GetHomeAppCatalog(), &app::GetDockAppCatalog()}) {
+    for (size_t i = 0; i < catalog->entry_count; ++i) {
+      const auto& entry = catalog->entries[i];
+      if (!IsAppAvailable(entry)) continue;
+      const bool dock = catalog == &app::GetDockAppCatalog();
+      auto& count = dock ? dock_button_context_count_ : button_context_count_;
+      auto& contexts = dock ? dock_button_contexts_ : button_contexts_;
+      if (count >= contexts.size()) continue;
+      auto& context = contexts[count++];
+      context = {};
+      context.manager = this;
+      context.app_entry = &entry;
+      auto* cell = CreateAppIcon(grid, &context, cell_width);
+      if (cell == nullptr) return nullptr;
+      lv_obj_set_pos(cell, (index % columns) * cell_width,
+          (index / columns) * (IconCellHeight() + 6));
+      ++index;
+    }
+  }
+  return grid;
 }
 
 lv_obj_t* UiManager::CreatePageScroller(lv_obj_t* parent) {
@@ -2283,6 +2486,9 @@ lv_obj_t* UiManager::CreateAppGrid(lv_obj_t* parent) {
       lv_obj_delete(grid);
       return nullptr;
     }
+    if (!IsAppAvailable(*button_contexts_[i].app_entry)) {
+      lv_obj_add_flag(cell, LV_OBJ_FLAG_HIDDEN);
+    }
 
     const int column = static_cast<int>(i % columns);
     const int row = static_cast<int>(i / columns);
@@ -2350,13 +2556,21 @@ lv_obj_t* UiManager::CreateAppIcon(
     icon = lv_image_create(icon_parent);
     if (icon != nullptr) {
       lv_image_set_src(icon, style.image);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+      lv_image_set_scale(icon, 178);
+#endif
     }
   } else if (style.symbol != nullptr) {
     icon = CreateLabel(
         button, style.symbol, lv_color_hex(theme::FixedColors().home_content));
     if (icon != nullptr) {
       SetTextStyle(icon, lv_color_hex(theme::FixedColors().home_content),
-          MaterialOutlineIconFont56());
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+          &lvgl_font_material_symbols_32
+#else
+          MaterialOutlineIconFont56()
+#endif
+      );
     }
   }
 
@@ -2436,6 +2650,9 @@ lv_obj_t* UiManager::CreateDock(lv_obj_t* parent) {
     if (cell == nullptr) {
       lv_obj_delete(dock);
       return nullptr;
+    }
+    if (!IsAppAvailable(*dock_button_contexts_[i].app_entry)) {
+      lv_obj_add_flag(cell, LV_OBJ_FLAG_HIDDEN);
     }
 
     const int column = static_cast<int>(i % dock_columns);
@@ -2982,6 +3199,8 @@ bool UiManager::CreateActiveAppView(const app::AppEntry& app_entry) {
   if (active_view_container_ == nullptr) {
     return false;
   }
+
+  RegisterEncoderNavigationScope(active_view_container_);
 
   lv_obj_set_pos(active_view_container_, 0, 0);
   lv_obj_set_size(active_view_container_, LayoutWidth(), LayoutHeight());

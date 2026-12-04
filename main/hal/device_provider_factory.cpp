@@ -5,6 +5,15 @@
 
 #include "sdkconfig.h"
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4) && \
+    (defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) || \
+        defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR))
+#error "T-Glasses-P4 requires an exclusive board selection"
+#elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4) && \
+    !defined(CONFIG_SLAVE_IDF_TARGET_ESP32C5)
+#error "T-Glasses-P4 requires the ESP32-C5 ESP-Hosted slave target"
+#endif
+
 #if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) && \
     defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4)
 #error \
@@ -20,7 +29,9 @@
 #error "T-Display-P4 V1 requires the ESP32-C6 ESP-Hosted slave target"
 #endif
 
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+#include "hal/device/t_glasses_p4/device.h"
+#elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
 #include "hal/device/t_display_p4_air/device.h"
 #elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4)
 #include "hal/device/t_display_p4/device.h"
@@ -29,7 +40,26 @@
 namespace lilygo_box::hal {
 
 DeviceProviderContext CreateDeviceProviderContext() {
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  auto device = std::make_unique<TGlassesP4Device>();
+  DeviceProviderContext context;
+  context.encoder = device.get();
+  context.device = device.get();
+  context.diagnostics = device.get();
+  context.device_info = device.get();
+  context.imu = device.get();
+  context.audio = device.get();
+  context.haptic = device.get();
+  context.battery_management = device.get();
+  context.camera = device.get();
+  context.radio = device.get();
+  context.rtc = device.get();
+  context.wifi = device.get();
+  context.storage = device.get();
+  context.screen = std::move(device);
+  // 不提供触摸屏、GPS、NFC、蜂窝网络、红外或键盘扩展接口。
+  return context;
+#elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
   auto device = std::make_unique<TDisplayP4AirDevice>();
 #elif defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4)
   auto device = std::make_unique<TDisplayP4Device>();

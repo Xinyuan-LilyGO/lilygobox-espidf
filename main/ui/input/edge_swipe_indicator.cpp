@@ -464,7 +464,7 @@ void InitializeEdgeSwipeIndicator(
   g_state = {};
   HideIndicator(false);
   g_lvgl_port = lvgl_port;
-  if (g_lvgl_port == nullptr) {
+  if (g_lvgl_port == nullptr || !g_lvgl_port->HasTouch()) {
     return;
   }
 

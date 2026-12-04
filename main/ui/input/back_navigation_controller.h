@@ -32,8 +32,9 @@ bool RegisterConditionalBackNavigationHandler(
 
 /**
  * @brief 执行当前最上层可见页面的返回操作
+ * @param scope 仅处理此对象及其后代的返回目标；为 nullptr 时沿用全局顺序
  * @return 找到并执行返回目标时返回 true，否则返回 false
  */
-bool RequestBackNavigation();
+bool RequestBackNavigation(lv_obj_t* scope = nullptr);
 
 }  // namespace lilygo_box::ui

@@ -4,6 +4,7 @@
 #include "ui/widgets/prompt/prompt_dialog.h"
 
 #include <algorithm>
+#include "ui/widgets/prompt/compact_prompt_layout.h"
 
 #include "ui/input/back_navigation_controller.h"
 #include "ui/widgets/prompt/prompt_sheet.h"
@@ -242,7 +243,26 @@ bool CreateActionButtons(PromptDialogState* state,
 }  // namespace
 
 lv_obj_t* ShowPromptDialog(lv_obj_t* parent, PromptDialogState* state,
-    const PromptDialogConfig& config) {
+    const PromptDialogConfig& requested_config) {
+  auto config = requested_config;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  config.bottom_margin = std::min(config.bottom_margin, 12);
+  config.dialog_width = std::min(config.dialog_width, config.screen_width - 32);
+  config.dialog_height = std::min(config.dialog_height, config.screen_height - 56 - config.bottom_margin);
+  config.dialog_radius = std::min(config.dialog_radius, 24);
+  config.inner_padding = std::min(config.inner_padding, 16);
+  config.header_height = std::min(config.header_height, 56);
+  config.title_y = std::min(config.title_y, 16);
+  config.title_subtitle_gap = std::min(config.title_subtitle_gap, 6);
+  config.subtitle_body_gap = std::min(config.subtitle_body_gap, 12);
+  config.action_button_height = std::min(config.action_button_height, 44);
+  config.action_bottom_padding = std::min(config.action_bottom_padding, 16);
+  config.action_button_gap = std::min(config.action_button_gap, 12);
+  config.action_height = config.action_button_height + config.action_bottom_padding;
+  config.title_font = CompactPromptTextFont(config.title_font);
+  config.subtitle_font = CompactPromptTextFont(config.subtitle_font);
+  config.action_font = CompactPromptTextFont(config.action_font);
+#endif
   if (parent == nullptr || state == nullptr || config.screen_width <= 0 ||
       config.screen_height <= 0 || config.dialog_width <= 0 ||
       config.dialog_height <= 0 || config.title == nullptr) {
@@ -399,7 +419,26 @@ lv_obj_t* ShowPromptDialog(lv_obj_t* parent, PromptDialogState* state,
 }
 
 lv_obj_t* UpdatePromptDialog(
-    PromptDialogState* state, const PromptDialogConfig& config) {
+    PromptDialogState* state, const PromptDialogConfig& requested_config) {
+  auto config = requested_config;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  config.bottom_margin = std::min(config.bottom_margin, 12);
+  config.dialog_width = std::min(config.dialog_width, config.screen_width - 32);
+  config.dialog_height = std::min(config.dialog_height, config.screen_height - 56 - config.bottom_margin);
+  config.dialog_radius = std::min(config.dialog_radius, 24);
+  config.inner_padding = std::min(config.inner_padding, 16);
+  config.header_height = std::min(config.header_height, 56);
+  config.title_y = std::min(config.title_y, 16);
+  config.title_subtitle_gap = std::min(config.title_subtitle_gap, 6);
+  config.subtitle_body_gap = std::min(config.subtitle_body_gap, 12);
+  config.action_button_height = std::min(config.action_button_height, 44);
+  config.action_bottom_padding = std::min(config.action_bottom_padding, 16);
+  config.action_button_gap = std::min(config.action_button_gap, 12);
+  config.action_height = config.action_button_height + config.action_bottom_padding;
+  config.title_font = CompactPromptTextFont(config.title_font);
+  config.subtitle_font = CompactPromptTextFont(config.subtitle_font);
+  config.action_font = CompactPromptTextFont(config.action_font);
+#endif
   if (state == nullptr || state->overlay == nullptr ||
       state->panel == nullptr || state->title_label == nullptr ||
       state->body == nullptr || state->closing || config.title == nullptr ||

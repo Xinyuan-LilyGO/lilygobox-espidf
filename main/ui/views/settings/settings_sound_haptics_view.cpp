@@ -176,7 +176,7 @@ lv_obj_t* CreateSoundSliderControls(lv_obj_t* body, SettingsViewState* state,
   lv_obj_remove_flag(controls, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(controls, LV_OBJ_FLAG_GESTURE_BUBBLE);
   lv_obj_add_flag(controls, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-  lv_obj_set_size(controls, state->config.width, 118);
+  lv_obj_set_size(controls, state->config.width, kBasicSliderHeight);
   lv_obj_set_pos(controls, 0, y);
   lv_obj_set_style_bg_opa(controls, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(controls, 0, LV_PART_MAIN);
@@ -221,11 +221,11 @@ bool BuildSoundHapticsContent(lv_obj_t* body, SettingsViewState* state) {
   }
   SetSettingsSliderControlsEnabled(volume_controls, volume_slider,
                                    state->sound_enabled);
-  y += 118;
+  y += kBasicSliderHeight;
   if (!CreateBasicDivider(body, y, state->config.width)) {
     return false;
   }
-  y += 32;
+  y += kBasicGroupGap;
   lv_obj_t* haptics_switch = nullptr;
   if (!CreateSwitchRow(body, "System haptics", y, state->config.width,
                        state->haptics_enabled,

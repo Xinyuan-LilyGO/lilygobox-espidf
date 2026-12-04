@@ -18,7 +18,7 @@ namespace {
 
 constexpr char kAppConnectionTitle[] = "LilygoBox App";
 constexpr char kAppConnectionSubtitle[] =
-    "Connect to the LilygoBox app on your computer or phone.";
+    "Connect to computer or phone app.";
 constexpr char kAutoConnectSubtitle[] =
     "Reconnect to authorized apps in priority order.";
 
@@ -219,6 +219,8 @@ void DragAppEvent(lv_event_t* event) {
   auto* row = static_cast<AppRow*>(lv_event_get_user_data(event));
   auto* view = row->view;
   auto* input = lv_indev_active();
+  if (input != nullptr && lv_indev_get_type(input) == LV_INDEV_TYPE_ENCODER)
+    return;
   if (code == LV_EVENT_PRESSED && input != nullptr) {
     lv_point_t point;
     lv_indev_get_point(input, &point);
@@ -320,13 +322,18 @@ bool CreateAppManageRow(AppsView* view, size_t index) {
   auto* handle = lv_obj_create(row.object);
   if (handle == nullptr) return false;
   lv_obj_remove_style_all(handle);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_set_size(handle, 40, 44);
+#else
   lv_obj_set_size(handle, 56, 72);
+#endif
   lv_obj_align(handle, LV_ALIGN_LEFT_MID, kBasicSidePadding - 8, 0);
   lv_obj_remove_flag(handle, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_remove_flag(handle, LV_OBJ_FLAG_SCROLL_CHAIN);
   lv_obj_remove_flag(handle, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
   lv_obj_remove_flag(handle, LV_OBJ_FLAG_GESTURE_BUBBLE);
   lv_obj_add_flag(handle, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(handle, LV_OBJ_FLAG_USER_3);  // 拖动手柄仅接受指针输入。
   lv_obj_add_flag(handle, LV_OBJ_FLAG_PRESS_LOCK);
   lv_obj_add_event_cb(handle, DragAppEvent, LV_EVENT_ALL, &row);
   auto* icon = CreateLabel(handle, icon::kMenu,

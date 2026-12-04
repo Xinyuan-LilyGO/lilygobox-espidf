@@ -12,6 +12,16 @@
 
 namespace lilygo_box::ui {
 
+namespace {
+
+lv_font_t WithChineseFallback(const lv_font_t& base) {
+  lv_font_t font = base;
+  font.fallback = &lvgl_font_noto_sans_sc_24;
+  return font;
+}
+
+}  // 匿名命名空间
+
 /**
  * @brief 设置 LVGL 对象的文本颜色和字体
  * @param object 目标 LVGL 对象
@@ -23,6 +33,27 @@ void SetTextStyle(lv_obj_t* object, lv_color_t color, const lv_font_t* font) {
   lv_obj_set_style_text_font(object, font, LV_PART_MAIN);
 }
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+const lv_font_t* Font22() { return &lvgl_font_google_sans_flex_22; }
+const lv_font_t* Font24() { return &lvgl_font_google_sans_flex_22; }
+const lv_font_t* Font28() {
+  static const lv_font_t font = WithChineseFallback(lvgl_font_google_sans_flex_24);
+  return &font;
+}
+const lv_font_t* Font32() { return Font28(); }
+const lv_font_t* Font36() { return &lvgl_font_google_sans_flex_28; }
+const lv_font_t* Font48() { return &lvgl_font_google_sans_flex_32; }
+const lv_font_t* Font64() { return &lvgl_font_google_sans_flex_48; }
+const lv_font_t* MaterialIconFont32() {
+  return &lvgl_font_material_symbols_32;
+}
+const lv_font_t* MaterialIconFont44() {
+  return &lvgl_font_material_symbols_32;
+}
+const lv_font_t* MaterialIconFont56() {
+  return &lvgl_font_material_symbols_32;
+}
+#else
 /**
  * @brief 获取 22 号 Google Sans 字体
  * @return 字体指针
@@ -39,13 +70,19 @@ const lv_font_t* Font24() { return &lvgl_font_google_sans_flex_24; }
  * @brief 获取 28 号 Google Sans 字体
  * @return 字体指针
  */
-const lv_font_t* Font28() { return &lvgl_font_google_sans_flex_28; }
+const lv_font_t* Font28() {
+  static const lv_font_t font = WithChineseFallback(lvgl_font_google_sans_flex_28);
+  return &font;
+}
 
 /**
  * @brief 获取 32 号 Google Sans 字体
  * @return 字体指针
  */
-const lv_font_t* Font32() { return &lvgl_font_google_sans_flex_32; }
+const lv_font_t* Font32() {
+  static const lv_font_t font = WithChineseFallback(lvgl_font_google_sans_flex_32);
+  return &font;
+}
 
 /**
  * @brief 获取 36 号 Google Sans 字体
@@ -88,6 +125,7 @@ const lv_font_t* MaterialIconFont44() {
 const lv_font_t* MaterialIconFont56() {
   return &lvgl_font_material_symbols_56;
 }
+#endif
 
 /**
  * @brief 创建使用指定样式的文本标签

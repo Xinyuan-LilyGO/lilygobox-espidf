@@ -95,7 +95,8 @@ constexpr uint32_t kDoubleTapPressConfirmationMs = 30;
 constexpr int kDoubleTapMaximumDistance = 100;
 constexpr uint32_t kPowerActionPreSleepSettleMs = 30;
 constexpr uint32_t kSystemRestartPrepareTimeoutMs = 5000;
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) || \
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) || \
     (defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) && \
         defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2))
 // 在实际断电、IO 高阻隔离期间等待放电，避免板上芯片断电不完全导致初始化锁死。
@@ -107,7 +108,11 @@ constexpr int kPowerOffChargingLowThresholdPercent = 20;
 constexpr uint32_t kLowBatteryStartupIconColor = 0xFF3B30;
 constexpr uint32_t kBatteryFaultStartupIconColor = 0xFF9500;
 constexpr uint32_t kPowerOffChargingScreenMs = 5 * 1000;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kPowerOffChargingBrightnessPercent = 50;
+#else
 constexpr int kPowerOffChargingBrightnessPercent = 30;
+#endif
 constexpr char kNvsPartitionName[] = "nvs";
 constexpr char kChinaTimeZone[] = "CST-8";
 
@@ -470,6 +475,14 @@ int RotatedScreenHeight(
                                                          : screen_height;
 }
 
+void FlushPowerActionLogs() {
+  std::fflush(stdout);
+#if defined(CONFIG_ESP_CONSOLE_UART)
+  uart_wait_tx_idle_polling(
+      static_cast<uart_port_t>(CONFIG_ESP_CONSOLE_UART_NUM));
+#endif
+}
+
 }  // namespace
 
 Application::Application()
@@ -495,6 +508,20 @@ bool Application::PrepareForSystemRestart() {
   // 深睡眠分支复用 PrepareForPowerOff 和 PrepareDriversForPowerOff，
   // 停止设备任务并释放外设，不请求运输模式、不写入关机充电状态。
   return screen->EnterDeviceSleep(true);
+}
+
+int PreSleepDimBrightnessPercent(int current_brightness_percent) {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  // Micro-OLED 在较低数字增益下偏暗，阶段性变暗保留可见过渡亮度后再熄屏。
+  const int dimmed = current_brightness_percent > 50
+                         ? 50
+                         : current_brightness_percent / 2;
+  return std::clamp(dimmed, app::kUserDisplayBrightnessMinPercent,
+      app::kUserDisplayBrightnessMaxPercent);
+#else
+  (void)current_brightness_percent;
+  return app::kUserDisplayBrightnessMinPercent;
+#endif
 }
 
 bool Application::Init() {
@@ -626,7 +653,8 @@ bool Application::Init() {
     return false;
   }
 
-  result = lvgl_port_.Init(screen, device_provider_context_.keyboard_expansion);
+  result = lvgl_port_.Init(screen, device_provider_context_.keyboard_expansion,
+      device_provider_context_.encoder);
   if (!result) {
     LogMessage(LogLevel::kError, __FILE__, __LINE__, "Init failed\n");
     return false;
@@ -665,6 +693,8 @@ bool Application::Init() {
   }
 
   if (power_off_charging_boot_) {
+    LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
+        "Booting in power-off charging mode; showing charging screen\n");
     RunPowerOffChargingScreen();
     return false;
   }
@@ -760,6 +790,8 @@ bool Application::Init() {
       device_provider_context_.battery_management->ReadBatteryLevel(
           &startup_battery_level);
   if (!startup_battery_management_ready) {
+    LogMessage(LogLevel::kError, __FILE__, __LINE__,
+        "Startup battery status check failed; showing error before shutdown\n");
     const bool shown =
         ShowBatteryStartupWarning(ui::icon::kBatteryAndroidQuestion,
             kBatteryFaultStartupIconColor, "Battery Status Error", -1);
@@ -769,10 +801,18 @@ bool Application::Init() {
     }
     StartScreenBacklight(display_preferences.brightness_percent);
     vTaskDelay(pdMS_TO_TICKS(kLowBatteryStartupWarningMs));
+#if !defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4) &&     \
+    !defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) && \
+    !(defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) &&    \
+        defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2))
     PowerOffDevice();
+#endif
     return false;
   }
   if (startup_battery_level < kLowBatteryStartupThresholdPercent) {
+    LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
+        "Startup battery level too low (%d%% < %d%%); powering off\n",
+        startup_battery_level, kLowBatteryStartupThresholdPercent);
     char percent_text[16] = {};
     std::snprintf(percent_text, sizeof(percent_text), "%d%%",
         std::clamp(startup_battery_level, 0, 100));
@@ -990,6 +1030,8 @@ bool Application::WakeScreenForPowerOffCharging() {
 }
 
 void Application::ReturnToPowerOffStateAfterChargingScreen() {
+  LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
+      "Power-off charging screen timeout; returning to power-off state\n");
   power_action_in_progress_.store(true);
   lvgl_port_.SetInputBlocked(true);
   if (current_screen_brightness_percent_.load() != 0) {
@@ -1282,7 +1324,8 @@ Application::SystemActivityReason
 Application::ConsumeScreenTransitionActivity() {
   SystemActivityReason activity_reason = ConsumeSystemActivity();
   const bool keyboard_input_activity =
-      lvgl_port_.ConsumeKeyboardInputActivity();
+      lvgl_port_.ConsumeKeyboardInputActivity() ||
+      lvgl_port_.ConsumeEncoderInputActivity();
   if (activity_reason != SystemActivityReason::kNone) {
     return activity_reason;
   }
@@ -1786,7 +1829,35 @@ void Application::RunScreenLockTask() {
         continue;
       }
     }
-    if (lvgl_port_.ConsumeKeyboardInputActivity() &&
+    if (ui_manager_.ConsumeEncoderUnlockRequest() &&
+        screen_lock_state_.load() == ScreenLockState::kAwake) {
+      wake_double_tap_recognizer.Reset();
+      sleep_double_tap_recognizer.Reset();
+      lvgl_port_.Lock();
+      ui_manager_.PlayLockScreenUnlockAnimation();
+      lvgl_port_.Unlock();
+      vTaskDelay(pdMS_TO_TICKS(kScreenUnlockAnimationWaitMs));
+      UnlockScreen();
+      ApplyScreenActivity(&last_touch_ms, &lock_screen_last_interaction_ms);
+      vTaskDelay(pdMS_TO_TICKS(kScreenLockPollMs));
+      continue;
+    }
+    if (ui_manager_.ConsumeEncoderSleepRequest() &&
+        screen_lock_state_.load() == ScreenLockState::kAwake) {
+      const app::DisplayPreferences preferences =
+          LoadDisplayPreferencesOrDefault();
+      if (preferences.lock_screen_double_tap_to_turn_screen_on_and_off &&
+          SleepLockScreenNow()) {
+        wake_double_tap_recognizer.Reset();
+        sleep_double_tap_recognizer.Reset();
+        discard_transition_touch_until_release = false;
+        ui::PlayUiHapticFeedback();
+        vTaskDelay(pdMS_TO_TICKS(kScreenTouchPollMs));
+        continue;
+      }
+    }
+    const bool encoder_activity = lvgl_port_.ConsumeEncoderInputActivity();
+    if ((lvgl_port_.ConsumeKeyboardInputActivity() || encoder_activity) &&
         screen_lock_state_.load() != ScreenLockState::kAsleep) {
       last_touch_ms = now_ms;
       lock_screen_last_interaction_ms = now_ms;
@@ -1875,6 +1946,24 @@ void Application::RunScreenLockTask() {
           discard_transition_touch_until_release = false;
           vTaskDelay(pdMS_TO_TICKS(kScreenLockPollMs));
           continue;
+        }
+
+        if (device_provider_context_.encoder != nullptr) {
+          hal::EncoderInput encoder_input;
+          if (device_provider_context_.encoder->ReadEncoder(&encoder_input) &&
+              encoder_input.back && screen_wake_input_armed) {
+            LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
+                "Lock screen wake requested (source: encoder double click)\n");
+            if (ApplyScreenActivity(
+                    &last_touch_ms, &lock_screen_last_interaction_ms)) {
+              observed_screen_lock_state = ScreenLockState::kAwake;
+              wake_double_tap_recognizer.Reset();
+              sleep_double_tap_recognizer.Reset();
+              ui::PlayUiHapticFeedback();
+            }
+            vTaskDelay(pdMS_TO_TICKS(kScreenTouchPollMs));
+            continue;
+          }
         }
 
         const bool software_double_tap_fallback_required =
@@ -2035,10 +2124,12 @@ void Application::RunScreenLockTask() {
           LoadDisplayPreferencesOrDefault();
       bool touch_access_available = false;
       const bool touched =
+          device_provider_context_.encoder == nullptr &&
           ReadScreenTouchWhileAwake(&point, &touch_access_available) &&
           IsScreenTouchPointValid(
               point, screen->ScreenWidth(), screen->ScreenHeight());
-      if (!touch_access_available) {
+      if (device_provider_context_.encoder == nullptr &&
+          !touch_access_available) {
         vTaskDelay(pdMS_TO_TICKS(kScreenTouchPollMs));
         continue;
       }
@@ -2186,15 +2277,15 @@ void Application::RunScreenLockTask() {
       continue;
     }
 
+    const int start_brightness = preferences.brightness_percent;
+    const int target_brightness = PreSleepDimBrightnessPercent(start_brightness);
     LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
         "Automatic screen lock dimming started (idle: %lu ms, timeout: %lu "
         "ms, brightness: %d%% -> %d%%)\n",
         static_cast<unsigned long>(idle_ms),
         static_cast<unsigned long>(lock_timeout_ms),
-        preferences.brightness_percent,
-        app::kUserDisplayBrightnessMinPercent);
-    const int start_brightness = preferences.brightness_percent;
-    const int target_brightness = app::kUserDisplayBrightnessMinPercent;
+        start_brightness,
+        target_brightness);
     bool fade_canceled = false;
     bool screen_access_interrupted = false;
     SystemActivityReason transition_activity_reason =
@@ -2236,16 +2327,27 @@ void Application::RunScreenLockTask() {
         fade_canceled = true;
         break;
       }
-      bool touch_access_available = false;
-      const bool touched = ReadScreenTouchWhileAwake(
-          &point, &touch_access_available, kScreenTouchAccessRetryMs);
-      if (!touch_access_available) {
-        screen_access_interrupted = true;
-        break;
-      }
-      if (touched) {
+      if (device_provider_context_.encoder == nullptr) {
+        bool touch_access_available = false;
+        const bool touched = ReadScreenTouchWhileAwake(
+            &point, &touch_access_available, kScreenTouchAccessRetryMs);
+        if (!touch_access_available) {
+          screen_access_interrupted = true;
+          break;
+        }
+        if (touched) {
+          LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
+              "Automatic screen lock canceled (touch during confirmation)\n");
+          ApplyScreenActivity(
+              &last_touch_ms, &lock_screen_last_interaction_ms, start_brightness);
+          screen_lock_transition_in_progress_.store(false);
+          fade_canceled = true;
+          break;
+        }
+      } else if (lvgl_port_.ConsumeEncoderInputActivity() ||
+                 lvgl_port_.ConsumeKeyboardInputActivity()) {
         LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
-            "Automatic screen lock canceled (touch during confirmation)\n");
+            "Automatic screen lock canceled (encoder activity during confirmation)\n");
         ApplyScreenActivity(
             &last_touch_ms, &lock_screen_last_interaction_ms, start_brightness);
         screen_lock_transition_in_progress_.store(false);
@@ -2582,6 +2684,10 @@ bool Application::WakeScreenFromLock() {
     return false;
   }
   screen_lock_state_.store(ScreenLockState::kAwake);
+  if (device_provider_context_.encoder != nullptr) {
+    // 无触摸屏板型在锁屏唤醒后需立即解除 LVGL 输入屏蔽，使编码器滑条可以操作解锁。
+    lvgl_port_.SetInputBlocked(false);
+  }
   LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
       "Lock screen wake success (brightness: %d%%)\n",
       current_screen_brightness_percent_.load());
@@ -2673,40 +2779,41 @@ void Application::RestartDevice(bool prepare_storage) {
   }
 
   LogMessage(LogLevel::kInfo, __FILE__, __LINE__, "Preparing system restart\n");
-#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) || \
-    (defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) && \
-        defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2))
-  esp_ota_img_states_t ota_state = ESP_OTA_IMG_UNDEFINED;
-  const esp_partition_t* running = esp_ota_get_running_partition();
-  const esp_partition_t* boot = esp_ota_get_boot_partition();
-  const bool pending_verify = running != nullptr &&
-      esp_ota_get_state_partition(running, &ota_state) == ESP_OK &&
-      ota_state == ESP_OTA_IMG_PENDING_VERIFY;
-  // 深睡眠可能走快速启动路径；切换固件与待验证固件必须正常经过 bootloader。
-  const bool partition_changed = running != nullptr && boot != nullptr &&
-      running->address != boot->address;
-  if (pending_verify || partition_changed) {
-    LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
-        "OTA verification or boot partition change requires software reset\n");
-  } else if (esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL) == ESP_OK &&
-             esp_sleep_enable_timer_wakeup(kSystemRestartSleepUs) == ESP_OK &&
-             PrepareForSystemRestart()) {
-    LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
-        "Peripheral power off and GPIO isolation ready; deep sleep for 5000 ms\n");
-    std::fflush(stdout);
-#if defined(CONFIG_ESP_CONSOLE_UART)
-    uart_wait_tx_idle_polling(
-        static_cast<uart_port_t>(CONFIG_ESP_CONSOLE_UART_NUM));
-#endif
-    esp_deep_sleep_start();
-  } else {
-    LogMessage(LogLevel::kError, __FILE__, __LINE__,
-        "System restart sleep preparation failed; using software reset\n");
+  // 重启过程保持 3.3V 持续供电，不关闭 3.3V 进深睡眠，防止板载残压维持在 ~1V 导致 I2C 从设备锁死。
+  hal::ScreenProvider* screen = device_provider_context_.screen.get();
+  if (screen != nullptr) {
+    screen->EnterDeviceSleep(false);
   }
-#endif
-  // 其他板型、OTA 切换或断电准备失败时，沿用处理器软件复位兜底。
-  std::fflush(stdout);
+  lvgl_port_.PauseForSystemRestart();
+  app::SetWifiAutoConnectPaused(true);
+  FlushPowerActionLogs();
   esp_restart();
+}
+
+void Application::ShutdownOnInitFailure() {
+  bool expected = false;
+  if (!power_action_in_progress_.compare_exchange_strong(expected, true)) {
+    return;
+  }
+
+  LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
+      "Shutting down after initialization failure\n");
+  hal::DeviceProvider* device = device_provider_context_.device;
+  hal::ScreenProvider* screen = device_provider_context_.screen.get();
+  if (screen != nullptr) {
+    // 先熄屏，保持 3.3V 与 PMIC 供电在线，避免关断 3.3V 后重新拉起导致 I2C 找不到 PMIC 地址。
+    screen->EnterDeviceSleep(false);
+  }
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  // 电池独立供电时，运输模式命令可能使处理器立即掉电。
+  FlushPowerActionLogs();
+  if (device != nullptr && device->CutBatteryPowerForShutdown()) {
+    LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
+        "PMIC accepted battery cutoff request; entering deep sleep\n");
+  }
+  PrepareForSystemRestart();
+  FlushPowerActionLogs();
+  esp_deep_sleep_start();
 }
 
 void Application::PowerOffDevice() {
@@ -2804,7 +2911,8 @@ bool Application::SleepAwakeLockScreenWithTimeout(
     screen_lock_transition_in_progress_.store(false);
     return false;
   }
-  const int target_brightness = app::kUserDisplayBrightnessMinPercent;
+  const int target_brightness =
+      PreSleepDimBrightnessPercent(preferences.brightness_percent);
   if (!FadeScreenBrightnessTo(target_brightness, kScreenLockFadeMs)) {
     RestoreScreenBrightnessAfterCanceledSleep(preferences.brightness_percent);
     screen_lock_state_.store(ScreenLockState::kAwake);
@@ -2831,21 +2939,31 @@ bool Application::SleepAwakeLockScreenWithTimeout(
       screen_lock_transition_in_progress_.store(false);
       return false;
     }
-    hal::TouchPoint point;
-    bool touch_access_available = false;
-    const bool touched = ReadScreenTouchWhileAwake(
-        &point, &touch_access_available, kScreenTouchAccessRetryMs);
-    if (!touch_access_available) {
+    if (device_provider_context_.encoder == nullptr) {
+      hal::TouchPoint point;
+      bool touch_access_available = false;
+      const bool touched = ReadScreenTouchWhileAwake(
+          &point, &touch_access_available, kScreenTouchAccessRetryMs);
+      if (!touch_access_available) {
+        LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
+            "Awake lock screen sleep canceled (touch access unavailable)\n");
+        RestoreScreenBrightnessAfterCanceledSleep(preferences.brightness_percent);
+        screen_lock_state_.store(ScreenLockState::kAwake);
+        screen_lock_transition_in_progress_.store(false);
+        return false;
+      }
+      if (touched) {
+        LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
+            "Awake lock screen sleep canceled (touch during confirmation)\n");
+        ApplyScreenActivity(last_touch_ms, lock_screen_last_interaction_ms,
+            preferences.brightness_percent);
+        screen_lock_transition_in_progress_.store(false);
+        return false;
+      }
+    } else if (lvgl_port_.ConsumeEncoderInputActivity() ||
+               lvgl_port_.ConsumeKeyboardInputActivity()) {
       LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
-          "Awake lock screen sleep canceled (touch access unavailable)\n");
-      RestoreScreenBrightnessAfterCanceledSleep(preferences.brightness_percent);
-      screen_lock_state_.store(ScreenLockState::kAwake);
-      screen_lock_transition_in_progress_.store(false);
-      return false;
-    }
-    if (touched) {
-      LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
-          "Awake lock screen sleep canceled (touch during confirmation)\n");
+          "Awake lock screen sleep canceled (encoder activity during confirmation)\n");
       ApplyScreenActivity(last_touch_ms, lock_screen_last_interaction_ms,
           preferences.brightness_percent);
       screen_lock_transition_in_progress_.store(false);

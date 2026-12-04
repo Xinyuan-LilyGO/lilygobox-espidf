@@ -102,22 +102,15 @@ void TDisplayP4AirDevice::WaitForPowerButtonRelease() {
 }
 
 /**
- * @brief 配置外设信号 GPIO 的睡眠高阻隔离，并关闭外设 3.3V 电源使能
- * @return 电源使能及睡眠引脚配置成功返回 true，否则返回 false
+ * @brief 配置外设信号 GPIO 的睡眠高阻隔离（保持 3.3V 不在软件中关闭）
+ * @return 睡眠引脚配置成功返回 true
  */
 bool TDisplayP4AirDevice::ConfigureDeepSleepGpioIsolation() {
-  // 仅关闭 3.3V 时，信号 IO 可能反向供电，使板上芯片断电不完全，
-  // 导致下次芯片初始化锁死。必须搭配无上下拉的高阻隔离，在实际断电
-  // 状态下等待放电再启动。
+  // 严禁在软件中关闭外设 3.3V，防止降压后出现 ~1V 残压导致共享 I2C 从设备锁死；
+  // 3.3V 断电统一由电源芯片（AXP517 运输模式）负责，此处仅配置深睡眠 GPIO 高阻隔离。
   esp_sleep_config_gpio_isolate();
   esp_sleep_enable_gpio_switch(true);
-  // 电源键不在这里单独处理：关机路径的深睡 GPIO 唤醒由 IDF 在
-  // esp_deep_sleep_start() 内部负责（CONFIG_ESP_SLEEP_GPIO_ENABLE_INTERNAL_RESISTORS
-  // 打开时会为唤醒脚启用内部上拉并 gpio_hold_en），时机在本函数之后，
-  // 不会被这里的隔离配置破坏；重启路径只依赖定时唤醒，无需保留电源键输入。
-  // 电源使能脚有外部下拉，进入睡眠高阻态后由外部电阻保持关闭，无需 GPIO hold。
-  // 这里只切断外设 3.3V，不保证仍由电池或 VBUS 供电的 AXP517 本体完全掉电。
-  return driver_.Set3v3PowerEnabled(false);
+  return true;
 }
 
 bool TDisplayP4AirDevice::ConfigurePowerOffWakeSources() {
@@ -157,8 +150,9 @@ PowerOffBootAction TDisplayP4AirDevice::PreparePowerOffDeepSleep() {
   if (!ConfigurePowerOffWakeSources()) {
     return PowerOffBootAction::kFailed;
   }
-  if (!driver_.PrepareMinimalDriversForPowerOff() ||
-      !ConfigureDeepSleepGpioIsolation()) {
+  bool sleep_prepared = driver_.PrepareMinimalDriversForPowerOff();
+  sleep_prepared &= ConfigureDeepSleepGpioIsolation();
+  if (!sleep_prepared) {
     LogMessage(LogLevel::kError, __FILE__, __LINE__,
         "Prepare minimal power management path and GPIO isolation failed\n");
   }
@@ -173,8 +167,8 @@ PowerOffBootAction TDisplayP4AirDevice::PreparePowerOffShippingMode() {
   const bool shipping_mode_enabled =
       driver_.IsAxp517Ready() && driver_.chip().axp517 != nullptr &&
       driver_.chip().axp517->SetShippingModeEnable(true);
-  const bool sleep_prepared = driver_.PrepareMinimalDriversForPowerOff() &&
-                              ConfigureDeepSleepGpioIsolation();
+  bool sleep_prepared = driver_.PrepareMinimalDriversForPowerOff();
+  sleep_prepared &= ConfigureDeepSleepGpioIsolation();
   if (!shipping_mode_enabled) {
     LogMessage(LogLevel::kError, __FILE__, __LINE__,
         "Enter AXP517 shipping mode failed; retrying after timer wakeup\n");
@@ -378,13 +372,14 @@ PowerOffAction TDisplayP4AirDevice::RequestPowerOffInternal(
 
   // 完整清理已释放 AXP517 与 XL9535，但保留外设 3.3V。重新建立最小
   // 电源管理路径后才能读取供电状态和请求运输模式，最后统一隔离断电。
-  if (!driver_.InitMinimal() || !driver_.IsAxp517Ready()) {
+  if (!driver_.InitPower() || !driver_.InitAxp517()) {
     LogMessage(LogLevel::kError, __FILE__, __LINE__,
         "Restore Air power management path after hardware shutdown failed\n");
-    // 完整清理已成功，最小路径为同步初始化，可直接配置隔离断电。
-    if (!ConfigureDeepSleepGpioIsolation()) {
+    bool sleep_prepared = driver_.PrepareMinimalDriversForPowerOff();
+    sleep_prepared &= ConfigureDeepSleepGpioIsolation();
+    if (!sleep_prepared) {
       LogMessage(LogLevel::kError, __FILE__, __LINE__,
-          "Configure GPIO isolation after power management failure failed\n");
+          "Clean up power management path and isolate GPIOs failed\n");
     }
     g_power_off_rtc_magic = kPowerOffRtcMagic;
     g_power_off_charging_screen_pending = true;
@@ -407,8 +402,9 @@ PowerOffAction TDisplayP4AirDevice::RequestPowerOffInternal(
     }
     LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
         "External power present; entering power-off charging deep sleep\n");
-    if (!driver_.PrepareMinimalDriversForPowerOff() ||
-        !ConfigureDeepSleepGpioIsolation()) {
+    bool sleep_prepared = driver_.PrepareMinimalDriversForPowerOff();
+    sleep_prepared &= ConfigureDeepSleepGpioIsolation();
+    if (!sleep_prepared) {
       LogMessage(LogLevel::kError, __FILE__, __LINE__,
           "Prepare power management path and GPIO isolation failed\n");
     }
@@ -421,8 +417,8 @@ PowerOffAction TDisplayP4AirDevice::RequestPowerOffInternal(
   LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
       "Battery-only power off; entering AXP517 shipping mode\n");
   const bool shipping_mode_enabled = axp517.SetShippingModeEnable(true);
-  const bool sleep_prepared = driver_.PrepareMinimalDriversForPowerOff() &&
-                              ConfigureDeepSleepGpioIsolation();
+  bool sleep_prepared = driver_.PrepareMinimalDriversForPowerOff();
+  sleep_prepared &= ConfigureDeepSleepGpioIsolation();
   if (!shipping_mode_enabled) {
     LogMessage(LogLevel::kError, __FILE__, __LINE__,
         "Enter AXP517 shipping mode failed; retrying after timer wakeup\n");
@@ -433,6 +429,31 @@ PowerOffAction TDisplayP4AirDevice::RequestPowerOffInternal(
   }
   // 正常情况下 BATFET 会立即断开；深度睡眠是 USB 同时插入时的安全后备。
   return PowerOffAction::kEnterDeepSleep;
+}
+
+bool TDisplayP4AirDevice::CutBatteryPowerForShutdown() {
+  const bool temporary_init = !driver_.IsAxp517Ready();
+  bool ready = !temporary_init;
+  if (temporary_init && driver_.InitPower()) {
+    // 3.3V 刚由深睡眠隔离恢复上电，等待 I2C 上拉稳定后再访问 AXP517。
+    vTaskDelay(pdMS_TO_TICKS(50));
+    ready = driver_.InitAxp517();
+  }
+  bool result = ready && driver_.chip().axp517->SetShippingModeEnable(true);
+  if (result) {
+    // 若当前仍接有外部供电，等待拔除后再下发运输模式，确保无 VBUS 时彻底切断电池供电。
+    cpp_bus_driver::Axp517::Status status;
+    while (driver_.chip().axp517->GetStatus(status) && status.vbus_good) {
+      vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    result = driver_.chip().axp517->SetShippingModeEnable(true);
+  }
+  if (temporary_init) {
+    result &= driver_.DeinitAxp517();
+    result &= driver_.DeinitPower();
+    result &= ConfigureDeepSleepGpioIsolation();
+  }
+  return result;
 }
 
 bool TDisplayP4AirDevice::SetOtgPowerEnabled(bool enabled) {

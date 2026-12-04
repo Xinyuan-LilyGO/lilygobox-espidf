@@ -12,6 +12,7 @@
 #include "esp_wifi.h"
 #include "hal/providers/screen_provider.h"
 #include "ui/animation/transition_animation.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/input/press_cancel.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/views/settings/settings_basic_view_common.h"
@@ -1793,6 +1794,7 @@ bool CreateWifiOptionRow(lv_obj_t* parent, SettingsViewState* state,
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+  RegisterEncoderNavigationControl(row);
   lv_obj_set_size(row, width, kWifiRowHeight);
   lv_obj_set_pos(row, 0, y);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
@@ -1917,7 +1919,13 @@ bool CreateWifiConnectedCard(lv_obj_t* parent, SettingsViewState* state,
   lv_obj_set_size(subtitle, card_width - 210,
       static_cast<int>(lv_font_get_line_height(Font22())));
   lv_label_set_long_mode(subtitle, LV_LABEL_LONG_SCROLL_CIRCULAR);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_align(subtitle, LV_ALIGN_LEFT_MID, 64, 14);
+  lv_obj_align(title, LV_ALIGN_LEFT_MID, 64, -12);
+  lv_obj_align(wifi_icon, LV_ALIGN_LEFT_MID, 18, 0);
+#else
   lv_obj_align(subtitle, LV_ALIGN_LEFT_MID, 82, 22);
+#endif
 
   if (is_5g) {
     lv_obj_t* tag = CreateWifi5GTag(card);
@@ -1991,6 +1999,7 @@ bool CreateWifiNetworkRow(lv_obj_t* parent, SettingsViewState* state,
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+  RegisterEncoderNavigationControl(row);
   lv_obj_set_size(row, row_width, kWifiNetworkRowHeight);
   lv_obj_set_pos(row, kWifiSidePadding, y);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
@@ -2207,6 +2216,7 @@ bool CreateWifiSavedEmptyText(lv_obj_t* parent, int width) {
   return CreateWifiSectionLabel(parent, "No saved WLAN.", 0, width);
 }
 
+#if !defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
 /**
  * @brief 设置对象的垂直坐标，用于底部弹窗动画
  * @param object LVGL 对象
@@ -2218,6 +2228,7 @@ void SetObjectY(void* object, int32_t value) {
   }
   lv_obj_set_y(static_cast<lv_obj_t*>(object), value);
 }
+#endif
 
 /**
  * @brief 创建 WLAN 子页面顶部栏
@@ -2696,6 +2707,17 @@ void MoveWifiConnectSheetForKeyboard(
   if (state == nullptr || state->wifi_modal_sheet == nullptr) {
     return;
   }
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  int bottom_inset = kWifiConnectSheetBottomMargin;
+  if (keyboard_visible && state->wifi_password_keyboard != nullptr &&
+      !lv_obj_has_flag(state->wifi_password_keyboard, LV_OBJ_FLAG_HIDDEN)) {
+    constexpr int kKeyboardGap = 6;
+    lv_obj_update_layout(state->wifi_password_keyboard);
+    bottom_inset = lv_obj_get_height(state->wifi_password_keyboard) + kKeyboardGap;
+  }
+  MovePromptSheetToBottom(
+      state->wifi_modal_sheet, bottom_inset, kDetailSlideAnimationMs);
+#else
   keyboard_visible = keyboard_visible && ShouldShowSharedKeyboard();
 
   const int sheet_height = lv_obj_get_height(state->wifi_modal_sheet);
@@ -2720,6 +2742,7 @@ void MoveWifiConnectSheetForKeyboard(
   lv_anim_set_path_cb(&animation, lv_anim_path_ease_out);
   lv_anim_set_exec_cb(&animation, SetObjectY);
   lv_anim_start(&animation);
+#endif
 }
 
 /**
@@ -2745,6 +2768,12 @@ void WifiPasswordTextAreaEventCallback(lv_event_t* event) {
     return;
   }
   if (code == LV_EVENT_FOCUSED || code == LV_EVENT_CLICKED) {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+    if (state == nullptr || state->wifi_password_keyboard == nullptr ||
+        lv_obj_has_flag(state->wifi_password_keyboard, LV_OBJ_FLAG_HIDDEN)) {
+      return;
+    }
+#endif
     MoveWifiConnectSheetForKeyboard(state, true);
   } else if (code == LV_EVENT_READY || code == LV_EVENT_CANCEL) {
     if (state != nullptr && state->wifi_password_keyboard != nullptr) {

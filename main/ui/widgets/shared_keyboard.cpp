@@ -13,9 +13,11 @@
 #include "app/storage/input_method_storage.h"
 #include "hal/lvgl_port.h"
 #include "hal/providers/keyboard_expansion_provider.h"
+#include "sdkconfig.h"
 #include "src/draw/lv_draw_private.h"
 #include "src/widgets/ime/lv_ime_pinyin_private.h"
 #include "ui/haptic_feedback.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/theme/theme_provider.h"
@@ -24,12 +26,23 @@
 namespace lilygo_box::ui {
 namespace {
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kKeyboardRadius = 6;
+constexpr int kKeyboardPadRow = 4;
+constexpr int kKeyboardPadColumn = 3;
+constexpr int kDismissBarHeight = 36;
+constexpr int kDismissButtonSize = 32;
+constexpr int kDismissButtonRightMargin = 14;
+constexpr int kKeyboardMinimumHeight =
+    kDismissBarHeight + 4 * 30 + 3 * kKeyboardPadRow;
+#else
 constexpr int kKeyboardRadius = 8;
 constexpr int kKeyboardPadRow = 8;
 constexpr int kKeyboardPadColumn = 4;
 constexpr int kDismissBarHeight = 64;
 constexpr int kDismissButtonSize = 56;
 constexpr int kDismissButtonRightMargin = 24;
+#endif
 constexpr int kTextAreaActivationDragThreshold = 12;
 constexpr uint32_t kTextAreaScrollAnimationDurationMs = 1;
 constexpr size_t kMaximumSharedKeyboardCount = 16;
@@ -51,7 +64,8 @@ const char* const kKeyboardUpperMap[] = {"Q", "W", "E", "R", "T", "Y", "U", "I",
 
 const char* const kKeyboardNumberMap[] = {"1", "2", "3", LV_SYMBOL_BACKSPACE,
     "\n", "4", "5", "6", LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT, "\n", "7", "8", "9",
-    LV_SYMBOL_NEW_LINE, "\n", "+/-", "0", ".", LV_SYMBOL_KEYBOARD, nullptr};
+    LV_SYMBOL_NEW_LINE, "\n", "+/-", "0", ".", LV_SYMBOL_KEYBOARD,
+    nullptr};
 
 const char* const kKeyboardSymbolMap[] = {"!", "@", "#", "$", "%", "^", "&",
     "*", "(", ")", "\n", "_", "-", "+", "=", "[", "]", "{", "}", "|", ";", "\n",
@@ -173,7 +187,6 @@ const lv_buttonmatrix_ctrl_t kKeyboardSymbolCtrl[] = {
         LV_BUTTONMATRIX_CTRL_CHECKED | LV_BUTTONMATRIX_CTRL_WIDTH_2),
 };
 
-// 文本框和共享键盘的绑定状态
 struct TextAreaKeyboardBinding {
   lv_obj_t* keyboard = nullptr;
   const char* accepted_chars = nullptr;
@@ -190,16 +203,26 @@ struct SharedKeyboardImeState {
   bool chinese_mode = false;
   lv_obj_t* keyboard = nullptr;
   lv_obj_t* ime = nullptr;
+  lv_obj_t* language_button = nullptr;
 };
 
 bool CreateSharedKeyboardIme(SharedKeyboardImeState* state);
+void EnableSharedKeyboardReleaseActivation(lv_obj_t* keyboard);
+
+void FocusEncoderKeyboard(lv_obj_t* keyboard) {
+  auto* input = lv_indev_active();
+  if (input != nullptr && lv_indev_get_type(input) == LV_INDEV_TYPE_ENCODER &&
+      !lv_obj_has_flag(keyboard, LV_OBJ_FLAG_HIDDEN)) {
+    RegisterEncoderNavigationControl(keyboard);
+    RequestEncoderNavigationFocus(keyboard);
+  }
+}
 
 void SharedKeyboardImeDeleteEventCallback(lv_event_t* event) {
   auto* state =
       static_cast<SharedKeyboardImeState*>(lv_event_get_user_data(event));
   lv_obj_t* ime = lv_event_get_target_obj(event);
-  // This LVGL version owns the attached keyboard and has no public detach API.
-  // Detach before its destructor and remove callbacks that would retain the IME.
+  // 当前版本没有公开的键盘解绑接口，须在析构前解绑并移除引用输入法的回调。
   for (uint32_t i = lv_obj_get_event_count(state->keyboard); i > 0; --i) {
     lv_event_dsc_t* descriptor = lv_obj_get_event_dsc(state->keyboard, i - 1);
     if (lv_event_dsc_get_user_data(descriptor) == ime) {
@@ -438,6 +461,7 @@ void ActivateTextAreaAfterRelease(
   lv_keyboard_set_mode(
       binding->keyboard, ResolveTextAreaKeyboardMode(text_area,
                              binding->accepted_chars, binding->initial_mode));
+  EnableSharedKeyboardReleaseActivation(binding->keyboard);
   if (ShouldShowSharedKeyboardInternal()) {
     lv_obj_remove_flag(binding->keyboard, LV_OBJ_FLAG_HIDDEN);
     if (ime_state != nullptr && ime_state->chinese_mode) {
@@ -448,15 +472,29 @@ void ActivateTextAreaAfterRelease(
     lv_obj_add_flag(binding->keyboard, LV_OBJ_FLAG_HIDDEN);
   }
   lv_obj_move_to_index(binding->keyboard, -1);
+#if !defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
   if (ime_state != nullptr && ime_state->ime != nullptr) {
     lv_obj_move_foreground(lv_ime_pinyin_get_cand_panel(ime_state->ime));
   }
+#endif
   binding->allow_focus_event = true;
   lv_obj_send_event(text_area, LV_EVENT_FOCUSED, indev);
   binding->allow_focus_event = false;
+  FocusEncoderKeyboard(binding->keyboard);
 }
 
-const lv_font_t* KeyboardFont() { return &lv_font_montserrat_26; }
+const lv_font_t* KeyboardFont() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  static const lv_font_t font = [] {
+    lv_font_t f = lvgl_font_google_sans_flex_22;
+    f.fallback = &lv_font_montserrat_14;
+    return f;
+  }();
+  return &font;
+#else
+  return &lv_font_montserrat_26;
+#endif
+}
 
 static const lv_font_t* KeyboardChineseFont() {
   static const lv_font_t font = [] {
@@ -529,14 +567,40 @@ bool CreateSharedKeyboardIme(SharedKeyboardImeState* state) {
   lv_obj_set_style_text_font(state->ime, KeyboardChineseFont(), LV_PART_MAIN);
 
   lv_obj_t* panel = lv_ime_pinyin_get_cand_panel(state->ime);
+  RegisterEncoderNavigationControl(panel);
+  lv_obj_add_event_cb(panel, [](lv_event_t* event) {
+    auto* panel = lv_event_get_target_obj(event);
+    if (lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN)) {
+      FocusEncoderKeyboard(lv_obj_get_parent(panel));
+    }
+  }, LV_EVENT_VALUE_CHANGED, nullptr);
   lv_obj_set_parent(panel, state->keyboard);
   lv_obj_add_flag(panel,
       static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_IGNORE_LAYOUT |
           LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_HIDDEN));
-  lv_obj_set_size(panel, lv_obj_get_width(state->keyboard) - 96 - 88, 52);
-  lv_obj_align(panel, LV_ALIGN_TOP_LEFT, 96,
-      -(lv_obj_get_style_pad_top(state->keyboard, LV_PART_MAIN) + 52) / 2);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  constexpr int candidate_height = 32;
+  constexpr int candidate_left = 64;
+  constexpr int candidate_right = 48;
+  lv_obj_update_layout(state->keyboard);
+#else
+  constexpr int candidate_height = 52;
+  constexpr int candidate_left = 96;
+  constexpr int candidate_right = 88;
+#endif
+  lv_obj_set_size(panel, lv_obj_get_width(state->keyboard) - candidate_left -
+      candidate_right, candidate_height);
+  lv_obj_align(panel, LV_ALIGN_TOP_LEFT, candidate_left,
+      -(lv_obj_get_style_pad_top(state->keyboard, LV_PART_MAIN) + candidate_height) / 2);
   const auto& colors = theme::ActiveThemeColors();
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_set_style_pad_all(panel, 0, LV_PART_MAIN);
+  lv_buttonmatrix_set_button_ctrl_all(panel, LV_BUTTONMATRIX_CTRL_CLICK_TRIG);
+  lv_obj_set_style_bg_opa(panel, LV_OPA_COVER,
+      StyleSelector(LV_PART_ITEMS, LV_STATE_EDITED));
+  lv_obj_set_style_bg_color(panel, lv_color_hex(colors.keyboard_key_pressed),
+      StyleSelector(LV_PART_ITEMS, LV_STATE_EDITED));
+#endif
   lv_obj_set_style_border_width(panel, 0, LV_PART_MAIN);
   lv_obj_set_style_bg_color(
       panel, lv_color_hex(colors.keyboard_background), LV_PART_MAIN);
@@ -558,7 +622,11 @@ bool CreateSharedKeyboardIme(SharedKeyboardImeState* state) {
   lv_obj_add_flag(panel, LV_OBJ_FLAG_SEND_DRAW_TASK_EVENTS);
   lv_obj_add_event_cb(
       panel, CandidatePanelDrawTaskCallback, LV_EVENT_DRAW_TASK_ADDED, nullptr);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_move_to_index(panel, 1);
+#else
   lv_obj_move_foreground(panel);
+#endif
   return true;
 }
 
@@ -602,9 +670,17 @@ void ConfigureSharedKeyboardStyle(lv_obj_t* keyboard) {
   lv_obj_set_style_border_width(keyboard, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_left(keyboard, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_right(keyboard, 0, LV_PART_MAIN);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_set_style_pad_top(keyboard, kDismissBarHeight, LV_PART_MAIN);
+  lv_obj_set_style_pad_bottom(keyboard, 0, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(keyboard,
+      lv_color_hex(theme::ActiveThemeColors().keyboard_key_pressed),
+      StyleSelector(LV_PART_ITEMS, LV_STATE_EDITED));
+#else
   lv_obj_set_style_pad_top(keyboard,
       lv_obj_get_style_pad_top(keyboard, LV_PART_MAIN) + kDismissBarHeight,
       LV_PART_MAIN);
+#endif
   lv_obj_set_style_pad_row(keyboard, kKeyboardPadRow, LV_PART_MAIN);
   lv_obj_set_style_pad_column(keyboard, kKeyboardPadColumn, LV_PART_MAIN);
   lv_obj_set_style_text_font(keyboard, KeyboardFont(), LV_PART_MAIN);
@@ -630,19 +706,23 @@ void ConfigureSharedKeyboardStyle(lv_obj_t* keyboard) {
       keyboard, content_color, StyleSelector(LV_PART_ITEMS, LV_STATE_CHECKED));
 }
 
-void SharedKeyboardLanguageEventCallback(lv_event_t* event) {
-  auto* state =
-      static_cast<SharedKeyboardImeState*>(lv_event_get_user_data(event));
-  PlayUiHapticFeedback();
+void ToggleSharedKeyboardLanguage(SharedKeyboardImeState* state) {
   if (state->chinese_mode) {
     DeleteSharedKeyboardIme(state);
     state->chinese_mode = false;
   } else {
     state->chinese_mode = CreateSharedKeyboardIme(state);
   }
-  lv_obj_t* button = lv_event_get_current_target_obj(event);
   lv_label_set_text(
-      lv_obj_get_child(button, 0), state->chinese_mode ? "中" : "EN");
+      lv_obj_get_child(state->language_button, 0), state->chinese_mode ? "中" : "EN");
+  EnableSharedKeyboardReleaseActivation(state->keyboard);
+}
+
+void SharedKeyboardLanguageEventCallback(lv_event_t* event) {
+  auto* state =
+      static_cast<SharedKeyboardImeState*>(lv_event_get_user_data(event));
+  PlayUiHapticFeedback();
+  ToggleSharedKeyboardLanguage(state);
 }
 
 bool CreateSharedKeyboardLanguageButton(SharedKeyboardImeState* state) {
@@ -650,6 +730,7 @@ bool CreateSharedKeyboardLanguageButton(SharedKeyboardImeState* state) {
   if (button == nullptr) {
     return false;
   }
+  state->language_button = button;
 
   lv_obj_remove_style_all(button);
   lv_obj_remove_flag(button,
@@ -657,7 +738,12 @@ bool CreateSharedKeyboardLanguageButton(SharedKeyboardImeState* state) {
           LV_OBJ_FLAG_SCROLL_ON_FOCUS | LV_OBJ_FLAG_CLICK_FOCUSABLE));
   lv_obj_add_flag(button, static_cast<lv_obj_flag_t>(
       LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_FLOATING));
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_set_size(button, 48, 30);
+  RegisterEncoderNavigationControl(button);
+#else
   lv_obj_set_size(button, 64, 44);
+#endif
   lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, LV_PART_MAIN);
   lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_bg_color(button,
@@ -666,7 +752,11 @@ bool CreateSharedKeyboardLanguageButton(SharedKeyboardImeState* state) {
   lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_STATE_PRESSED);
   const int32_t top_strip_height =
       lv_obj_get_style_pad_top(state->keyboard, LV_PART_MAIN);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_align(button, LV_ALIGN_TOP_LEFT, 14, -(top_strip_height + 30) / 2);
+#else
   lv_obj_align(button, LV_ALIGN_TOP_LEFT, 24, -(top_strip_height + 44) / 2);
+#endif
   lv_obj_add_event_cb(button, SharedKeyboardLanguageEventCallback,
       LV_EVENT_CLICKED, state);
 
@@ -688,9 +778,12 @@ void SharedKeyboardDismissEventCallback(lv_event_t* event) {
   lv_obj_t* ta = lv_keyboard_get_textarea(keyboard);
   HideSharedKeyboard(keyboard);
   if (ta != nullptr) {
-    lv_obj_remove_state(ta, LV_STATE_FOCUSED);
     lv_obj_send_event(ta, LV_EVENT_CANCEL, nullptr);
-    lv_obj_send_event(ta, LV_EVENT_DEFOCUSED, nullptr);
+    if (lv_obj_is_valid(ta) &&
+        lv_group_get_focused(lv_obj_get_group(ta)) != ta) {
+      lv_obj_remove_state(ta, LV_STATE_FOCUSED);
+      lv_obj_send_event(ta, LV_EVENT_DEFOCUSED, nullptr);
+    }
   }
 }
 
@@ -712,7 +805,7 @@ bool CreateSharedKeyboardDismissButton(lv_obj_t* keyboard) {
       lv_color_hex(theme::ActiveThemeColors().keyboard_key_pressed),
       LV_STATE_PRESSED);
   lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_STATE_PRESSED);
-  // Child alignment starts below the keyboard padding; center vertically inside pad_top.
+  // 子控件以内容区为对齐基准，向上偏移至顶部留白区的中央。
   const int32_t top_strip_height =
       lv_obj_get_style_pad_top(keyboard, LV_PART_MAIN);
   lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -kDismissButtonRightMargin,
@@ -724,12 +817,20 @@ bool CreateSharedKeyboardDismissButton(lv_obj_t* keyboard) {
   if (label == nullptr) {
     return false;
   }
-  lv_obj_set_style_text_font(
-      label, &lvgl_font_material_symbols_56, LV_PART_MAIN);
+  lv_obj_set_style_text_font(label,
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+      &lvgl_font_material_symbols_32,
+#else
+      &lvgl_font_material_symbols_56,
+#endif
+      LV_PART_MAIN);
   lv_obj_set_style_text_color(label,
       lv_color_hex(theme::ActiveThemeColors().on_keyboard_key), LV_PART_MAIN);
   lv_label_set_text(label, icon::kKeyboardArrowDown);
   lv_obj_center(label);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  RegisterEncoderNavigationControl(button);
+#endif
   return true;
 }
 
@@ -758,7 +859,7 @@ void SharedKeyboardModeEventCallback(lv_event_t* event) {
 
   auto* ime_state = GetSharedKeyboardImeState(keyboard);
   if (std::strcmp(text, ",") == 0 || std::strcmp(text, ".") == 0) {
-    // End composition before punctuation so later candidates cannot replace it.
+    // 输入标点前结束拼音组合，避免标点被后续候选词替换。
     lv_event_stop_bubbling(event);
     lv_event_stop_processing(event);
     DeleteSharedKeyboardIme(ime_state);
@@ -795,15 +896,14 @@ void SharedKeyboardModeEventCallback(lv_event_t* event) {
 
   lv_keyboard_set_mode(keyboard, next_mode);
   EnableSharedKeyboardReleaseActivation(keyboard);
-  // Start a fresh composition so later candidates cannot replace text entered
-  // using the uppercase, numeric or symbol layouts.
+  // 切换布局时重置拼音组合，避免候选词替换之后输入的大写字母、数字或符号。
   if (ime_state != nullptr && ime_state->ime != nullptr) {
     DeleteSharedKeyboardIme(ime_state);
     if (ime_state->chinese_mode) {
       CreateSharedKeyboardIme(ime_state);
     }
   }
-  // Keep the IME from interpreting the layout key as its K9/K26 mode switch.
+  // 避免输入法将布局键误识别为自身的九键或全键切换。
   lv_event_stop_bubbling(event);
   lv_event_stop_processing(event);
 }
@@ -862,7 +962,30 @@ void TextAreaKeyboardPreprocessEventCallback(lv_event_t* event) {
     return;
   }
 
+  auto* active_input = lv_indev_active();
+  const bool encoder = active_input != nullptr &&
+      lv_indev_get_type(active_input) == LV_INDEV_TYPE_ENCODER;
+  if (encoder && (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING ||
+      code == LV_EVENT_RELEASED || code == LV_EVENT_CLICKED)) {
+    binding->has_start_point = false;
+    binding->cancelled = false;
+    if (code == LV_EVENT_CLICKED) {
+      ActivateTextAreaAfterRelease(text_area, binding);
+      RegisterEncoderNavigationControl(binding->keyboard);
+    }
+    return;
+  }
   if (code == LV_EVENT_FOCUSED && !binding->allow_focus_event) {
+    // 编码器聚焦仅显示焦点框，激活仍需确认操作。
+    if (encoder) {
+      if (lv_group_get_editing(lv_obj_get_group(text_area))) {
+        // 原生文本框确认后进入编辑模式并触发 FOCUSED，此时打开键盘，
+        // 避免再次确认被单行文本框解释为 READY。
+        ActivateTextAreaAfterRelease(text_area, binding);
+        RegisterEncoderNavigationControl(binding->keyboard);
+      }
+      return;
+    }
     lv_event_stop_processing(event);
     return;
   }
@@ -1017,7 +1140,13 @@ lv_obj_t* CreateSharedKeyboard(
   lv_obj_add_event_cb(keyboard, SharedKeyboardImeStateDeleteEventCallback,
       LV_EVENT_DELETE, ime_state);
 
-  lv_obj_set_size(keyboard, config.width, config.height);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  const int keyboard_height = std::max(config.height, kKeyboardMinimumHeight);
+  RegisterEncoderNavigationControl(keyboard);
+#else
+  const int keyboard_height = config.height;
+#endif
+  lv_obj_set_size(keyboard, config.width, keyboard_height);
   ConfigureSharedKeyboardStyle(keyboard);
   if (!CreateSharedKeyboardLanguageButton(ime_state) ||
       !CreateSharedKeyboardDismissButton(keyboard)) {
@@ -1034,6 +1163,8 @@ lv_obj_t* CreateSharedKeyboard(
   lv_obj_add_event_cb(
       keyboard, SharedKeyboardModeEventCallback, mode_event, nullptr);
   RegisterSharedKeyboard(keyboard);
+  lv_obj_add_event_cb(keyboard, SharedKeyboardDismissEventCallback,
+      LV_EVENT_CANCEL, keyboard);
   return keyboard;
 }
 
@@ -1070,6 +1201,19 @@ void HideSharedKeyboard(lv_obj_t* keyboard) {
     return;
   }
 
+  auto* text_area = lv_keyboard_get_textarea(keyboard);
+  auto* group = lv_obj_get_group(keyboard);
+  auto* focused = group != nullptr ? lv_group_get_focused(group) : nullptr;
+  bool keyboard_focused = false;
+  for (auto* object = focused; object != nullptr; object = lv_obj_get_parent(object)) {
+    if (object == keyboard) keyboard_focused = true;
+  }
+  if (keyboard_focused && text_area != nullptr) {
+    lv_group_set_editing(group, false);
+    lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
+    lv_group_focus_obj(text_area);
+    RequestEncoderNavigationFocus(text_area, false);
+  }
   DeleteSharedKeyboardIme(GetSharedKeyboardImeState(keyboard));
   lv_keyboard_set_textarea(keyboard, nullptr);
   lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);

@@ -6,7 +6,9 @@
 #include <cstring>
 
 #include "app/firmware_update_manager.h"
+#include "hal/lvgl_port.h"
 #include "ui/animation/transition_animation.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/input/press_cancel.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/views/settings/settings_basic_view_common.h"
@@ -16,6 +18,53 @@
 namespace lilygo_box::ui {
 namespace {
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kUpdateBottomAreaHeight = 132;
+constexpr int kUpdateHeadingTop = 4;
+constexpr int kUpdateCardTop = 42;
+constexpr int kUpdateCardHeight = 284;
+constexpr int kUpdateCardSide = 16;
+constexpr int kUpdateCardPadding = 18;
+constexpr int kUpdateBrandTop = 16;
+constexpr int kUpdateBrandIconSize = 40;
+constexpr int kUpdateBrandGap = 8;
+constexpr int kUpdateVersionTop = 72;
+constexpr int kUpdatePublishTimeTop = kUpdateVersionTop + 2;
+constexpr int kUpdateChannelTop = kUpdatePublishTimeTop - 24;
+constexpr int kUpdateReleaseMetadataWidth = 160;
+constexpr int kUpdateReleaseMetadataGap = 8;
+constexpr int kUpdateDividerTop = 108;
+constexpr int kUpdateComponentsTitleTop = 122;
+constexpr int kUpdateComponentsTop = 158;
+constexpr int kUpdateComponentHeight = 52;
+constexpr int kUpdateComponentGap = 8;
+constexpr int kUpdateComponentIconLeft = 10;
+constexpr int kUpdateComponentTextLeft = 50;
+constexpr int kUpdateComponentVersionWidth = 140;
+constexpr int kUpdateButtonWidth = 420;
+constexpr int kUpdateButtonHeight = 44;
+constexpr int kUpdateButtonBottom = 12;
+constexpr int kUpdateActionButtonHeight = 36;
+constexpr int kUpdateActionButtonGap = 8;
+constexpr int kUpdateMaxContentWidth = 560;
+constexpr int kUpdateScanGroupHeight = 168;
+constexpr int kUpdateScanGroupTop = 0;
+constexpr int kUpdateSpinnerSize = 36;
+constexpr int kUpdateStatusBrandGap = 6;
+constexpr int kUpdateStatusLogButtonTop = 44;
+constexpr int kUpdateStatusLogButtonHeight = 32;
+constexpr int kUpdateStatusLogButtonPaddingX = 8;
+constexpr int kUpdateStatusLogButtonContentGap = 4;
+constexpr int kUpdateStatusSpinnerTop = 82;
+constexpr int kUpdateStatusPrimaryTop = 124;
+constexpr int kUpdateStatusTextGap = 4;
+constexpr int kUpdatePageIndicatorWidth = 36;
+constexpr int kUpdatePageIndicatorHeight = 10;
+constexpr int kUpdatePageIndicatorBottom = 66;
+constexpr int kUpdatePageIndicatorStackedBottom =
+    kUpdatePageIndicatorBottom + kUpdateButtonHeight + kUpdateActionButtonGap;
+constexpr int kUpdatePageDotSize = 8;
+#else
 constexpr int kUpdateBottomAreaHeight = 204;
 constexpr int kUpdateHeadingTop = 14;
 constexpr int kUpdateCardTop = 82;
@@ -61,6 +110,7 @@ constexpr int kUpdatePageIndicatorBottom = 116;
 constexpr int kUpdatePageIndicatorStackedBottom =
     kUpdateButtonBottom + 2 * kUpdateButtonHeight + kUpdateActionButtonGap + 16;
 constexpr int kUpdatePageDotSize = 12;
+#endif
 constexpr uint32_t kUpdateBetaChannelColor = 0xF5A623;
 constexpr uint32_t kUpdateAlphaChannelColor = 0xFF3B30;
 constexpr char kInstalledFirmwareLabel[] = "Installed firmware";
@@ -957,8 +1007,20 @@ bool CreateFirmwareComponentRow(lv_obj_t* card, int y, int width,
     return false;
   }
   lv_obj_align(
-      component_title, LV_ALIGN_LEFT_MID, kUpdateComponentTextLeft, -15);
-  lv_obj_align(component_chip, LV_ALIGN_LEFT_MID, kUpdateComponentTextLeft, 15);
+      component_title, LV_ALIGN_LEFT_MID, kUpdateComponentTextLeft,
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+      -12
+#else
+      -15
+#endif
+      );
+  lv_obj_align(component_chip, LV_ALIGN_LEFT_MID, kUpdateComponentTextLeft,
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+      12
+#else
+      15
+#endif
+      );
   lv_obj_set_width(component_version, kUpdateComponentVersionWidth);
   lv_obj_set_style_text_align(
       component_version, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
@@ -1089,7 +1151,10 @@ bool CreateFirmwareUpdateBody(
     return false;
   }
 
-  lv_obj_t* body = lv_obj_create(page);
+  const bool has_encoder = state != nullptr && state->config.lvgl_port != nullptr &&
+                           state->config.lvgl_port->encoder_group() != nullptr;
+  lv_obj_t* body = has_encoder ? CreateEncoderNavigationScrollArea(page)
+                               : lv_obj_create(page);
   if (body == nullptr) {
     return false;
   }
@@ -1531,7 +1596,10 @@ bool CreateFirmwareUpdateLogBody(
   if (body_height <= 0) {
     return false;
   }
-  lv_obj_t* body = lv_obj_create(page);
+  const bool has_encoder = state != nullptr && state->config.lvgl_port != nullptr &&
+                           state->config.lvgl_port->encoder_group() != nullptr;
+  lv_obj_t* body = has_encoder ? CreateEncoderNavigationScrollArea(page)
+                               : lv_obj_create(page);
   if (body == nullptr) {
     return false;
   }

@@ -30,10 +30,12 @@
 #include "hal/providers/storage_provider.h"
 #include "ui/animation/transition_animation.h"
 #include "ui/input/back_navigation_controller.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/input/press_cancel.h"
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/theme/theme_provider.h"
+#include "ui/views/app_view_layout.h"
 #include "ui/views/files_view.h"
 #include "ui/widgets/navigation_drawer.h"
 #include "ui/widgets/prompt/prompt_dialog.h"
@@ -42,8 +44,52 @@
 namespace lilygo_box::ui {
 namespace {
 
+int MusicSize(int regular, int compact) {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  (void)regular;
+  return compact;
+#else
+  (void)compact;
+  return regular;
+#endif
+}
+
+
 constexpr uint32_t kPrimaryColor = 0x874E43;
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kMainPadding = 20;
+constexpr int kHeaderTop = 44;
+constexpr int kTabTop = 100;
+constexpr int kMiniPlayerHeight = 72;
+constexpr int kMiniPlayerRadius = 16;
+constexpr int kPlayerAnimationMs = 260;
+constexpr int kPlayToggleAnimationMs = 160;
+constexpr int kProgressBarHeight = 16;
+constexpr int kProgressSliderHeight = 32;
+constexpr int kProgressThumbNormalWidth = 8;
+constexpr int kProgressThumbPressedWidth = 10;
+constexpr int kProgressThumbPressedHeight = 38;
+constexpr int kDefaultTrackDurationSeconds = 90;
+constexpr int kPlayerLandscapeSideMargin = 20;
+constexpr int kPlayerLandscapeColumnGap = 16;
+constexpr int kPlayerLandscapeBottomMargin = 16;
+constexpr int kPlayerLandscapeArtworkWidthPercent = 43;
+constexpr int kPlayerLandscapeRegularContentTop = 96;
+constexpr int kPlayerLandscapeCompactContentTop = 96;
+constexpr int kPlayerLandscapeDetailsTopOffset = 12;
+constexpr int kPlayerLandscapeProgressDownOffset = 8;
+constexpr int kPlayerLandscapeControlRowGap = 76;
+constexpr int kPlayerLandscapeRegularControlGap = 12;
+constexpr int kPlayerLandscapeCompactControlGap = 8;
+constexpr int kSettingsAnimationMs = 240;
+constexpr int kNavigationTitleTop = 48;
+constexpr int kMusicSourcesHeaderTop = 88;
+constexpr int kMusicSourcesAddTop = 80;
+constexpr int kMusicSourcesListTop = 130;
+constexpr int kMusicLibraryTop = 150;
+constexpr int kMusicTrackRowHeight = 68;
+#else
 constexpr int kMainPadding = 32;
 constexpr int kHeaderTop = 68;
 constexpr int kTabTop = 164;
@@ -75,6 +121,7 @@ constexpr int kMusicSourcesAddTop = 98;
 constexpr int kMusicSourcesListTop = 174;
 constexpr int kMusicLibraryTop = 226;
 constexpr int kMusicTrackRowHeight = 104;
+#endif
 constexpr uint32_t kPlaybackStatusIntervalMs = 250;
 constexpr uint32_t kMusicScanStartDelayMs = 850;
 constexpr uint32_t kMusicScanTaskStackBytes = 8 * 1024;
@@ -313,26 +360,48 @@ const lv_font_t* Font24() { return &lvgl_font_google_sans_flex_24; }
  * @brief 获取 28 号 Google Sans 字体
  * @return 字体指针
  */
-const lv_font_t* Font28() { return &lvgl_font_google_sans_flex_28; }
+const lv_font_t* Font28() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_google_sans_flex_24;
+#else
+  return &lvgl_font_google_sans_flex_28;
+#endif
+}
 
 /**
  * @brief 获取 32 号 Google Sans 字体
  * @return 字体指针
  */
-const lv_font_t* Font32() { return &lvgl_font_google_sans_flex_32; }
+const lv_font_t* Font32() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_google_sans_flex_24;
+#else
+  return &lvgl_font_google_sans_flex_32;
+#endif
+}
 
 /**
  * @brief 获取 36 号 Google Sans 字体
  * @return 字体指针
  */
-const lv_font_t* Font36() { return &lvgl_font_google_sans_flex_36; }
+const lv_font_t* Font36() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_google_sans_flex_28;
+#else
+  return &lvgl_font_google_sans_flex_36;
+#endif
+}
 
 /**
  * @brief 获取 56 号轮廓 Material Symbols 字体
  * @return 字体指针
  */
 const lv_font_t* MaterialOutlineIconFont56() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_material_symbols_32;
+#else
   return &lvgl_font_material_symbols_56;
+#endif
 }
 
 /**
@@ -340,7 +409,11 @@ const lv_font_t* MaterialOutlineIconFont56() {
  * @return 字体指针
  */
 const lv_font_t* MaterialOutlineIconFont44() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_material_symbols_32;
+#else
   return &lvgl_font_material_symbols_44;
+#endif
 }
 
 /**
@@ -348,7 +421,11 @@ const lv_font_t* MaterialOutlineIconFont44() {
  * @return 字体指针
  */
 const lv_font_t* MaterialFillIconFont44() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_material_symbols_32;
+#else
   return &lvgl_font_material_symbols_44;
+#endif
 }
 
 /**
@@ -356,7 +433,11 @@ const lv_font_t* MaterialFillIconFont44() {
  * @return 字体指针
  */
 const lv_font_t* MaterialFillIconFont56() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_material_symbols_32;
+#else
   return &lvgl_font_material_symbols_56;
+#endif
 }
 
 /**
@@ -690,6 +771,16 @@ void MusicProgressInputEventCallback(lv_event_t* event) {
   }
   if (code == LV_EVENT_VALUE_CHANGED) {
     UpdateMusicCurrentTime(state, lv_slider_get_value(slider));
+    auto* input = lv_indev_active();
+    if (input != nullptr && lv_indev_get_type(input) == LV_INDEV_TYPE_ENCODER &&
+        state != nullptr && state->session != nullptr) {
+      const auto* track = CurrentMusicTrack(state->session);
+      if (track != nullptr && state->session->audio != nullptr) {
+        state->session->audio->SeekAudioFile(static_cast<uint32_t>(
+            static_cast<uint64_t>(track->duration_ms) *
+            lv_slider_get_value(slider) / 100U));
+      }
+    }
     return;
   }
   if (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING) {
@@ -700,7 +791,8 @@ void MusicProgressInputEventCallback(lv_event_t* event) {
   }
 
   lv_indev_t* indev = lv_indev_active();
-  if (indev == nullptr) {
+  if (indev == nullptr || lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER) {
+    if (state != nullptr) state->seeking = false;
     return;
   }
 
@@ -924,7 +1016,8 @@ void SetMiniPlayerVisible(MusicViewState* state, bool visible) {
   }
   if (state->library_content != nullptr) {
     lv_obj_set_height(
-        state->library_content, state->config.height - kMusicLibraryTop -
+        state->library_content, state->config.height -
+                                    (UseCompactAppLayout(state->config) ? 144 : kMusicLibraryTop) -
                                     (visible ? kMiniPlayerHeight : 0));
   }
 }
@@ -1222,8 +1315,9 @@ bool CreatePlayerPage(MusicViewState* state) {
   const bool landscape_layout = state->config.width > state->config.height;
   const bool compact_portrait = !landscape_layout && state->config.height < 700;
   const bool compact_landscape = landscape_layout && state->config.height < 600;
-  const lv_font_t* title_font = compact_portrait ? Font28() : Font36();
-  const lv_font_t* artist_font = compact_portrait ? Font24() : Font28();
+  const bool glasses = UseCompactAppLayout(state->config);
+  const lv_font_t* title_font = compact_portrait || glasses ? Font28() : Font36();
+  const lv_font_t* artist_font = compact_portrait || glasses ? Font24() : Font28();
   const int title_height =
       static_cast<int>(lv_font_get_line_height(title_font));
   const int artist_height =
@@ -1300,6 +1394,37 @@ bool CreatePlayerPage(MusicViewState* state) {
     artist_y = title_y + title_height + (compact_portrait ? 8 : 12);
     track_y = title_y + (compact_portrait ? 74 : 142);
     time_y = track_y + 60;
+  }
+
+  if (glasses) {
+    lv_obj_set_size(close_button, 52, 52);
+    lv_obj_align(close_button, LV_ALIGN_TOP_LEFT, 12, 48);
+    if (heading != nullptr) lv_obj_align(heading, LV_ALIGN_TOP_MID, 0, 48);
+    if (subheading != nullptr && heading != nullptr)
+      lv_obj_align_to(subheading, heading, LV_ALIGN_OUT_BOTTOM_MID, 0, 2);
+    play_button_size = 64;
+    side_button_size = 52;
+    mode_button_size = 48;
+    if (landscape_layout) {
+      artwork_size = 208;
+      artwork_x = 20;
+      artwork_y = 140;
+      text_x = 256;
+      text_width = state->config.width - text_x - 20;
+      title_y = 120;
+      artist_y = title_y + title_height + 6;
+      track_y = artist_y + artist_height + 8;
+      time_y = track_y + 50;
+      control_center_y = 350;
+      mode_button_x = text_x;
+      previous_button_x = text_x + 60;
+      play_button_x = text_x + 124;
+      next_button_x = text_x + 200;
+    } else {
+      control_bottom = -36;
+      side_control_bottom = -42;
+      side_control_offset = 78;
+    }
   }
 
   lv_obj_t* artwork = CreateArtwork(page, artwork_size, 26);
@@ -1408,7 +1533,7 @@ bool CreatePlayerPage(MusicViewState* state) {
           control_center_y - mode_button_size / 2);
     } else {
       lv_obj_align_to(
-          playback_mode_button, previous, LV_ALIGN_OUT_LEFT_MID, -20, 0);
+          playback_mode_button, previous, LV_ALIGN_OUT_LEFT_MID, glasses ? -8 : -20, 0);
     }
     lv_obj_set_style_radius(
         playback_mode_button, mode_button_size / 2, LV_PART_MAIN);
@@ -1426,7 +1551,8 @@ bool CreatePlayerPage(MusicViewState* state) {
         playback_mode_button, mode_button_size / 2, pressed_selector);
     state->playback_mode_label = CreateLabel(playback_mode_button,
         PlaybackModeIcon(state->session->playback_mode),
-        lv_color_hex(kPrimaryColor), MaterialOutlineIconFont56());
+        lv_color_hex(kPrimaryColor),
+        glasses ? &lvgl_font_material_symbols_32 : MaterialOutlineIconFont56());
     if (state->playback_mode_label != nullptr) {
       lv_obj_center(state->playback_mode_label);
     }
@@ -1539,6 +1665,10 @@ void PositionMusicStatusGroup(
     return;
   }
 
+  if (UseCompactAppLayout(state->config)) {
+    lv_obj_set_pos(group, 0, 0);
+    return;
+  }
   if (state->config.height > state->config.width) {
     lv_obj_align(group, LV_ALIGN_CENTER, 0, portrait_offset_y);
     return;
@@ -1594,6 +1724,7 @@ bool CreateEmptyMusicContent(lv_obj_t* parent, MusicViewState* state) {
   config.button_text_color = 0xFFFFFF;
   config.button_callback = RefreshMusicClickedEventCallback;
   config.button_user_data = state;
+  CompactAppPrompt(state->config, config);
   lv_obj_t* group = CreatePromptStatus(parent, config);
   if (group == nullptr) {
     return false;
@@ -1614,6 +1745,7 @@ bool CreateMiniPlayer(lv_obj_t* parent, MusicViewState* state) {
     return false;
   }
   state->mini_player = card;
+  if (HasEncoderNavigation(state->config)) RegisterEncoderNavigationControl(card);
   lv_obj_set_size(card, state->config.width, kMiniPlayerHeight);
   lv_obj_align(card, LV_ALIGN_BOTTOM_MID, 0, 0);
   lv_obj_set_style_radius(card, kMiniPlayerRadius, LV_PART_MAIN);
@@ -1623,38 +1755,38 @@ bool CreateMiniPlayer(lv_obj_t* parent, MusicViewState* state) {
   lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_border_width(card, 0, LV_PART_MAIN);
   lv_obj_set_style_shadow_width(card, 0, LV_PART_MAIN);
-  lv_obj_set_style_pad_all(card, 16, LV_PART_MAIN);
+  lv_obj_set_style_pad_all(card, MusicSize(16, 10), LV_PART_MAIN);
   lv_obj_add_event_cb(
       card, MiniPlayerClickedEventCallback, LV_EVENT_CLICKED, state);
 
-  lv_obj_t* artwork = CreateArtwork(card, 72, 14);
+  lv_obj_t* artwork = CreateArtwork(card, MusicSize(72, 48), MusicSize(14, 10));
   if (artwork != nullptr) {
     lv_obj_align(artwork, LV_ALIGN_LEFT_MID, 0, 0);
   }
   state->mini_title_label = CreateLabel(card, "Unknown Track",
       lv_color_hex(theme::ActiveThemeColors().on_surface), Font24());
   if (state->mini_title_label != nullptr) {
-    lv_obj_set_size(state->mini_title_label, state->config.width - 288,
+    lv_obj_set_size(state->mini_title_label, state->config.width - MusicSize(288, 208),
         static_cast<int>(lv_font_get_line_height(Font24())));
     lv_label_set_long_mode(
         state->mini_title_label, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_align(state->mini_title_label, LV_ALIGN_LEFT_MID, 90, -15);
+    lv_obj_align(state->mini_title_label, LV_ALIGN_LEFT_MID, MusicSize(90, 60), MusicSize(-15, -12));
   }
   state->mini_artist_label = CreateLabel(card, "Unknown Artist",
       lv_color_hex(theme::ActiveThemeColors().on_surface_variant), Font22());
   if (state->mini_artist_label != nullptr) {
-    lv_obj_set_size(state->mini_artist_label, state->config.width - 288,
+    lv_obj_set_size(state->mini_artist_label, state->config.width - MusicSize(288, 208),
         static_cast<int>(lv_font_get_line_height(Font22())));
     lv_label_set_long_mode(
         state->mini_artist_label, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_align(state->mini_artist_label, LV_ALIGN_LEFT_MID, 90, 19);
+    lv_obj_align(state->mini_artist_label, LV_ALIGN_LEFT_MID, MusicSize(90, 60), MusicSize(19, 14));
   }
 
   state->mini_play_button = lv_button_create(card);
   if (state->mini_play_button != nullptr) {
     lv_obj_t* play = state->mini_play_button;
-    lv_obj_set_size(play, 62, 62);
-    lv_obj_align(play, LV_ALIGN_RIGHT_MID, -88, 0);
+    lv_obj_set_size(play, MusicSize(62, 44), MusicSize(62, 44));
+    lv_obj_align(play, LV_ALIGN_RIGHT_MID, MusicSize(-88, -56), 0);
     lv_obj_set_style_radius(play, 31, LV_PART_MAIN);
     lv_obj_set_style_bg_color(play,
         lv_color_hex(theme::ActiveThemeColors().primary_container),
@@ -1674,7 +1806,7 @@ bool CreateMiniPlayer(lv_obj_t* parent, MusicViewState* state) {
 
   lv_obj_t* next = lv_button_create(card);
   if (next != nullptr) {
-    lv_obj_set_size(next, 62, 62);
+    lv_obj_set_size(next, MusicSize(62, 44), MusicSize(62, 44));
     lv_obj_align(next, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_set_style_radius(next, 31, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(next, LV_OPA_TRANSP, LV_PART_MAIN);
@@ -1721,6 +1853,7 @@ bool RenderMusicScanningContent(MusicViewState* state) {
   config.message_font = Font22();
   config.message_color = theme::ActiveThemeColors().on_surface_variant;
   config.message_top = 138;
+  CompactAppPrompt(state->config, config);
   lv_obj_t* group = CreatePromptStatus(state->library_content, config);
   if (group == nullptr) {
     return false;
@@ -1810,8 +1943,8 @@ bool CreateMusicSourcesSettingRow(lv_obj_t* page, MusicViewState* state) {
   }
   lv_obj_remove_style_all(row);
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_size(row, state->config.width, 120);
-  lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 210);
+  lv_obj_set_size(row, state->config.width, MusicSize(120, 76));
+  lv_obj_align(row, LV_ALIGN_TOP_MID, 0, MusicSize(210, 132));
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_bg_color(row,
       lv_color_hex(theme::ActiveThemeColors().surface_container_low),
@@ -1826,14 +1959,14 @@ bool CreateMusicSourcesSettingRow(lv_obj_t* page, MusicViewState* state) {
   lv_obj_t* title = CreateLabel(row, "Music sources",
       lv_color_hex(theme::ActiveThemeColors().on_surface), Font28());
   if (title != nullptr) {
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 34, 23);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, MusicSize(34, 20), MusicSize(23, 8));
   }
   lv_obj_t* subtitle = CreateLabel(row, "Manage music loading locations",
       lv_color_hex(theme::ActiveThemeColors().on_surface_variant), Font24());
   if (subtitle != nullptr) {
     lv_obj_set_width(subtitle, state->config.width - 68);
     lv_label_set_long_mode(subtitle, LV_LABEL_LONG_DOT);
-    lv_obj_align(subtitle, LV_ALIGN_TOP_LEFT, 34, 65);
+    lv_obj_align(subtitle, LV_ALIGN_TOP_LEFT, MusicSize(34, 20), MusicSize(65, 40));
   }
   return true;
 }
@@ -1856,8 +1989,8 @@ bool CreateSettingsStyleHeader(lv_obj_t* page, const char* title,
   lv_obj_remove_flag(back, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_remove_flag(back, LV_OBJ_FLAG_PRESS_LOCK);
   lv_obj_add_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
-  lv_obj_set_size(back, 62, 62);
-  lv_obj_set_pos(back, 18, 66);
+  lv_obj_set_size(back, MusicSize(62, 44), MusicSize(62, 44));
+  lv_obj_set_pos(back, MusicSize(18, 14), MusicSize(66, 40));
   lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, LV_STATE_PRESSED);
   lv_obj_add_event_cb(back, callback, LV_EVENT_CLICKED, state);
@@ -1941,6 +2074,17 @@ PromptDialogConfig CreateMusicPromptConfig(
   config.title_font = Font36();
   config.action_font = Font28();
   config.callback_context = state;
+  if (UseCompactAppLayout(state->config)) {
+    config.dialog_height = std::min(state->config.height - 56, 650);
+    config.dialog_radius = 28;
+    config.header_height = 112;
+    config.title_y = 24;
+    config.title_font = Font28();
+    config.inner_padding = 16;
+    config.action_height = 60;
+    config.action_button_height = 44;
+    config.action_bottom_padding = 16;
+  }
   return config;
 }
 
@@ -2106,7 +2250,7 @@ bool CreateMusicSourcesPromptRow(
     return false;
   }
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_size(row, state->config.width - 68, 82);
+  lv_obj_set_size(row, state->config.width - 68, MusicSize(82, 56));
   lv_obj_set_pos(row, 0, y);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
@@ -2122,14 +2266,14 @@ bool CreateMusicSourcesPromptRow(
   lv_obj_t* detail = CreateLabel(row, "Music search folder",
       lv_color_hex(theme::ActiveThemeColors().on_surface_variant), Font22());
   if (detail != nullptr) {
-    lv_obj_align(detail, LV_ALIGN_TOP_LEFT, 32, 47);
+    lv_obj_align(detail, LV_ALIGN_TOP_LEFT, 32, MusicSize(47, 28));
   }
   lv_obj_t* remove = lv_button_create(row);
   if (remove == nullptr) {
     return false;
   }
   lv_obj_remove_style_all(remove);
-  lv_obj_set_size(remove, 54, 54);
+  lv_obj_set_size(remove, MusicSize(54, 40), MusicSize(54, 40));
   lv_obj_align(remove, LV_ALIGN_RIGHT_MID, -20, 0);
   auto* action = new MusicSourceAction{
       .state = state,
@@ -2165,7 +2309,7 @@ bool RenderMusicSourcesPromptContent(MusicViewState* state) {
     if (!CreateMusicSourcesPromptRow(state, body, source, y)) {
       return false;
     }
-    y += 82;
+    y += MusicSize(82, 56);
     ++folder_count;
   }
   if (folder_count == 0) {
@@ -2239,7 +2383,7 @@ bool CreateMusicTrackRow(MusicViewState* state, size_t track_index, int y) {
     return false;
   }
 
-  lv_obj_t* artwork = CreateArtwork(row, 72, 14);
+  lv_obj_t* artwork = CreateArtwork(row, MusicSize(72, 48), MusicSize(14, 10));
   if (artwork != nullptr) {
     lv_obj_align(artwork, LV_ALIGN_LEFT_MID, 24, 0);
   }
@@ -2248,14 +2392,14 @@ bool CreateMusicTrackRow(MusicViewState* state, size_t track_index, int y) {
   if (title != nullptr) {
     lv_obj_set_size(title, state->config.width - 140, 34);
     lv_label_set_long_mode(title, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 116, 18);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, MusicSize(116, 84), MusicSize(18, 4));
   }
   lv_obj_t* artist = CreateLabel(row, track.artist.c_str(),
       lv_color_hex(theme::ActiveThemeColors().on_surface_variant), Font22());
   if (artist != nullptr) {
     lv_obj_set_size(artist, state->config.width - 140, 30);
     lv_label_set_long_mode(artist, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_align(artist, LV_ALIGN_TOP_LEFT, 116, 57);
+    lv_obj_align(artist, LV_ALIGN_TOP_LEFT, MusicSize(116, 84), MusicSize(57, 34));
   }
   lv_obj_t* current_indicator = lv_obj_create(row);
   if (current_indicator != nullptr) {
@@ -2540,7 +2684,11 @@ void MusicPlaybackStatusTimerCallback(lv_timer_t* timer) {
   }
   const uint32_t duration_ms =
       status.duration_ms == 0 ? track->duration_ms : status.duration_ms;
-  if (state != nullptr && !state->seeking) {
+  const bool encoder_seeking = state != nullptr &&
+      state->progress_slider != nullptr && HasEncoderNavigation(state->config) &&
+      lv_group_get_focused(state->config.lvgl_port->encoder_group()) == state->progress_slider &&
+      lv_group_get_editing(state->config.lvgl_port->encoder_group());
+  if (state != nullptr && !state->seeking && !encoder_seeking) {
     const int progress = duration_ms == 0
                              ? 0
                              : static_cast<int>(std::min<uint64_t>(100,
@@ -2602,15 +2750,17 @@ bool CreateMusicSourcesPromptHeader(MusicViewState* state) {
   lv_obj_t* section = CreateLabel(panel, "Folders to load",
       lv_color_hex(theme::ActiveThemeColors().on_surface_variant), Font24());
   if (section != nullptr) {
-    lv_obj_set_pos(section, 32, kMusicSourcesHeaderTop);
+    lv_obj_set_pos(section, 32,
+        UseCompactAppLayout(state->config) ? 80 : kMusicSourcesHeaderTop);
   }
   lv_obj_t* add = lv_button_create(panel);
   if (add == nullptr) {
     return false;
   }
   lv_obj_remove_style_all(add);
-  lv_obj_set_size(add, 62, 62);
-  lv_obj_align(add, LV_ALIGN_TOP_RIGHT, -16, kMusicSourcesAddTop);
+  lv_obj_set_size(add, MusicSize(62, 44), MusicSize(62, 44));
+  lv_obj_align(add, LV_ALIGN_TOP_RIGHT, -16,
+      UseCompactAppLayout(state->config) ? 64 : kMusicSourcesAddTop);
   lv_obj_set_style_bg_opa(add, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_bg_color(add,
       lv_color_hex(theme::ActiveThemeColors().state_layer), LV_STATE_PRESSED);
@@ -2640,9 +2790,11 @@ bool ShowMusicSourcesPrompt(MusicViewState* state) {
   if (body == nullptr) {
     return false;
   }
-  const int list_height =
-      config.dialog_height - config.action_height - kMusicSourcesListTop;
-  lv_obj_set_pos(body, 0, kMusicSourcesListTop);
+  const int list_top = UseCompactAppLayout(state->config) ? 128 : kMusicSourcesListTop;
+  const int list_height = UseCompactAppLayout(state->config)
+      ? std::max(1, static_cast<int>(lv_obj_get_y(state->sources_dialog.confirm_button)) - list_top - 16)
+      : config.dialog_height - config.action_height - list_top;
+  lv_obj_set_pos(body, 0, list_top);
   lv_obj_set_size(body, config.dialog_width, list_height);
   if (!CreateMusicSourcesPromptHeader(state)) {
     ClosePromptDialog(&state->sources_dialog);
@@ -2794,14 +2946,15 @@ bool CreateMusicHeader(lv_obj_t* parent, MusicViewState* state) {
   }
   lv_obj_remove_style_all(menu);
   lv_obj_add_flag(menu, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_size(menu, 72, 72);
-  lv_obj_align(menu, LV_ALIGN_TOP_LEFT, 20, kHeaderTop - 2);
+  const bool compact = UseCompactAppLayout(state->config);
+  lv_obj_set_size(menu, compact ? 52 : 72, compact ? 52 : 72);
+  lv_obj_align(menu, LV_ALIGN_TOP_LEFT, 20, compact ? 44 : kHeaderTop - 2);
   ApplyCircularIconButtonFeedback(menu);
   lv_obj_add_event_cb(
       menu, MenuButtonClickedEventCallback, LV_EVENT_CLICKED, state);
   lv_obj_t* menu_icon = CreateLabel(menu, icon::kMenu,
       lv_color_hex(theme::ActiveThemeColors().on_surface),
-      MaterialFillIconFont56());
+      compact ? &lvgl_font_material_symbols_32 : MaterialFillIconFont56());
   if (menu_icon != nullptr) {
     lv_obj_center(menu_icon);
   }
@@ -2845,6 +2998,7 @@ lv_obj_t* CreateMusicView(lv_obj_t* parent, const app::AppEntry& app_entry,
   state->config = config;
   state->session = GetMusicPlaybackSession();
   state->root = container;
+  RegisterEncoderNavigationScope(container);
   state->session->audio = config.audio;
   state->session->storage = config.storage;
   state->session->view = state;
@@ -2858,7 +3012,8 @@ lv_obj_t* CreateMusicView(lv_obj_t* parent, const app::AppEntry& app_entry,
     lv_obj_delete(container);
     return nullptr;
   }
-  lv_obj_align(tab, LV_ALIGN_TOP_LEFT, kMainPadding + 8, kTabTop);
+  lv_obj_align(tab, LV_ALIGN_TOP_LEFT, kMainPadding + 8,
+      UseCompactAppLayout(config) ? 102 : kTabTop);
   lv_obj_t* underline = lv_obj_create(container);
   if (underline != nullptr) {
     lv_obj_remove_flag(underline, LV_OBJ_FLAG_SCROLLABLE);
@@ -2868,7 +3023,8 @@ lv_obj_t* CreateMusicView(lv_obj_t* parent, const app::AppEntry& app_entry,
         underline, lv_color_hex(kPrimaryColor), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(underline, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_width(underline, 0, LV_PART_MAIN);
-    lv_obj_align_to(underline, tab, LV_ALIGN_OUT_BOTTOM_MID, 0, 18);
+    lv_obj_align_to(underline, tab, LV_ALIGN_OUT_BOTTOM_MID, 0,
+        UseCompactAppLayout(config) ? 4 : 18);
   }
   state->library_status_anchor = underline != nullptr ? underline : tab;
 
@@ -2878,9 +3034,10 @@ lv_obj_t* CreateMusicView(lv_obj_t* parent, const app::AppEntry& app_entry,
     return nullptr;
   }
   MakeTransparent(state->library_content);
-  lv_obj_set_pos(state->library_content, 0, kMusicLibraryTop);
+  const int library_top = UseCompactAppLayout(config) ? 144 : kMusicLibraryTop;
+  lv_obj_set_pos(state->library_content, 0, library_top);
   lv_obj_set_size(
-      state->library_content, config.width, config.height - kMusicLibraryTop);
+      state->library_content, config.width, config.height - library_top);
   lv_obj_set_style_pad_all(state->library_content, 0, LV_PART_MAIN);
   lv_obj_set_scroll_dir(state->library_content, LV_DIR_VER);
   lv_obj_set_scrollbar_mode(state->library_content, LV_SCROLLBAR_MODE_AUTO);

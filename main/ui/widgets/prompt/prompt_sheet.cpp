@@ -1,9 +1,12 @@
 /*
- * @Description: Bottom prompt sheet widget
+ * @Description: 底部提示栏的构建和定位动画
  */
 #include "ui/widgets/prompt/prompt_sheet.h"
 
+#include <algorithm>
+
 #include "ui/input/press_cancel.h"
+#include "ui/widgets/prompt/compact_prompt_layout.h"
 
 namespace lilygo_box::ui {
 
@@ -25,6 +28,18 @@ void SetObjectY(void* object, int32_t value) {
     return;
   }
   lv_obj_set_y(static_cast<lv_obj_t*>(object), value);
+}
+
+void AnimateSheetY(lv_obj_t* sheet, int start_y, int target_y,
+    uint32_t duration_ms) {
+  lv_anim_t animation;
+  lv_anim_init(&animation);
+  lv_anim_set_var(&animation, sheet);
+  lv_anim_set_values(&animation, start_y, target_y);
+  lv_anim_set_duration(&animation, duration_ms);
+  lv_anim_set_path_cb(&animation, lv_anim_path_ease_out);
+  lv_anim_set_exec_cb(&animation, SetObjectY);
+  lv_anim_start(&animation);
 }
 
 /**
@@ -197,6 +212,12 @@ lv_obj_t* CreatePromptSheetButton(
   if (config.font != nullptr) {
     lv_obj_set_style_text_font(label, config.font, LV_PART_MAIN);
   }
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_set_style_text_font(label, CompactPromptTextFont(config.font), LV_PART_MAIN);
+  lv_obj_set_width(label, std::max(1, config.width - 16));
+  lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+  lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+#endif
   lv_obj_center(label);
   return button;
 }
@@ -207,15 +228,25 @@ void AnimatePromptSheetIn(
     return;
   }
 
-  lv_anim_t animation;
-  lv_anim_init(&animation);
-  lv_anim_set_var(&animation, sheet);
-  lv_anim_set_values(&animation, config.screen_height,
-      config.screen_height - config.sheet_height - config.bottom_margin);
-  lv_anim_set_duration(&animation, duration_ms);
-  lv_anim_set_path_cb(&animation, lv_anim_path_ease_out);
-  lv_anim_set_exec_cb(&animation, SetObjectY);
-  lv_anim_start(&animation);
+  AnimateSheetY(sheet, config.screen_height,
+      config.screen_height - config.sheet_height - config.bottom_margin,
+      duration_ms);
+}
+
+void MovePromptSheetToBottom(
+    lv_obj_t* sheet, int bottom_inset, uint32_t duration_ms) {
+  if (sheet == nullptr) {
+    return;
+  }
+  lv_obj_update_layout(sheet);
+  const int32_t target_y = std::max<int32_t>(0,
+      lv_obj_get_content_height(lv_obj_get_parent(sheet)) -
+          lv_obj_get_height(sheet) - bottom_inset);
+  StopPromptSheetAnimation(sheet);
+  const int start_y = lv_obj_get_y(sheet);
+  if (start_y != target_y) {
+    AnimateSheetY(sheet, start_y, target_y, duration_ms);
+  }
 }
 
 void StopPromptSheetAnimation(lv_obj_t* sheet) {

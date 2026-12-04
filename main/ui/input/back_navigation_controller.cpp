@@ -2,6 +2,7 @@
  * @Description: UI 分层返回目标管理实现
  */
 #include "ui/input/back_navigation_controller.h"
+#include "ui/input/encoder_navigation.h"
 
 #include <array>
 #include <cstddef>
@@ -110,6 +111,7 @@ bool RegisterConditionalBackNavigationHandler(
   available_entry->callback = std::move(callback);
   available_entry->sequence = g_next_sequence++;
   if (newly_registered) {
+    RegisterEncoderNavigationScope(owner);
     lv_obj_add_event_cb(owner, BackNavigationOwnerDeletedEventCallback,
         LV_EVENT_DELETE, nullptr);
   }
@@ -118,9 +120,10 @@ bool RegisterConditionalBackNavigationHandler(
 
 /**
  * @brief 执行当前最上层可见页面的返回操作
+ * @param scope 仅处理此对象及其后代的返回目标；为 nullptr 时沿用全局顺序
  * @return 找到并执行返回目标时返回 true，否则返回 false
  */
-bool RequestBackNavigation() {
+bool RequestBackNavigation(lv_obj_t* scope) {
   uint64_t sequence_limit = std::numeric_limits<uint64_t>::max();
   while (sequence_limit > 0) {
     BackNavigationEntry* selected_entry = nullptr;
@@ -132,6 +135,13 @@ bool RequestBackNavigation() {
       if (entry.owner == nullptr || !entry.callback ||
           !lv_obj_is_visible(entry.owner) || entry.sequence >= sequence_limit) {
         continue;
+      }
+      if (scope != nullptr) {
+        auto* ancestor = entry.owner;
+        while (ancestor != nullptr && ancestor != scope) {
+          ancestor = lv_obj_get_parent(ancestor);
+        }
+        if (ancestor == nullptr) continue;
       }
       if (selected_entry == nullptr ||
           entry.sequence > selected_entry->sequence) {

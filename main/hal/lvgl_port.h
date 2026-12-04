@@ -13,7 +13,9 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hal/ppa/ppa_srm_helper.h"
+#include "hal/encoder_input.h"
 #include "hal/providers/keyboard_expansion_provider.h"
+#include "hal/providers/encoder_provider.h"
 #include "hal/providers/screen_provider.h"
 #include "lvgl.h"
 #include "sys/lock.h"
@@ -44,9 +46,34 @@ class LvglPort final {
    * @brief 初始化 LVGL 显示、输入和 tick timer
    * @param screen 屏幕设备对象
    * @param keyboard 可选的实体键盘输入接口
+   * @param encoder 可选的编码器输入接口，为 nullptr 时不创建编码器输入设备
    * @return 初始化成功返回 true，否则返回 false
    */
-  bool Init(ScreenProvider* screen, KeyboardExpansionProvider* keyboard);
+  bool Init(ScreenProvider* screen, KeyboardExpansionProvider* keyboard,
+      EncoderProvider* encoder = nullptr);
+
+  lv_group_t* encoder_group() const { return encoder_group_; }
+  bool HasTouch() const { return touch_ != nullptr; }
+
+  /**
+   * @brief 设置在 LVGL 任务中执行的编码器导航回调
+   * @param prepare 同步导航目标，目标变化时返回 true 以丢弃当前输入
+   * @param back 执行退出编辑模式后的返回操作
+   * @param editing_back 处于编辑模式时优先执行的返回拦截；返回 true 时保持编辑模式
+   * @param touch_drag 连续触摸位置拖动回调；返回 true 时消费本次步进
+   * @note 应在 Start() 前或持有 LVGL 锁时设置
+   */
+  void SetEncoderCallbacks(std::function<bool()> prepare,
+      std::function<void()> back, std::function<bool()> editing_back = {},
+      std::function<bool(bool active, int32_t position)> touch_drag = {});
+
+  /**
+   * @brief 取出并清除编码器输入活动标志，供屏幕活动检测使用
+   * @return 自上次调用后读取到编码器步进、确认或返回事件时返回 true
+   */
+  bool ConsumeEncoderInputActivity() {
+    return encoder_input_.ConsumeActivity();
+  }
 
   /**
    * @brief 启动 LVGL 任务
@@ -236,6 +263,9 @@ class LvglPort final {
    * @param data 输入数据输出地址
    */
   static void TouchReadCallback(lv_indev_t* indev, lv_indev_data_t* data);
+
+  static void EncoderReadCallback(lv_indev_t* indev, lv_indev_data_t* data);
+
   /**
    * @brief 在 LVGL 处理本次触摸坐标前转发已旋转的指针事件
    * @param self LVGL 端口实例
@@ -332,6 +362,11 @@ class LvglPort final {
       bool* access_available);
 
   ScreenProvider* screen_ = nullptr;
+  ScreenProvider* touch_ = nullptr;
+  EncoderProvider* encoder_ = nullptr;
+  lv_indev_t* encoder_input_device_ = nullptr;
+  lv_group_t* encoder_group_ = nullptr;
+  EncoderInputBridge encoder_input_;
   KeyboardExpansionProvider* keyboard_ = nullptr;
   lv_display_t* lvgl_display_ = nullptr;
   lv_indev_t* input_device_ = nullptr;

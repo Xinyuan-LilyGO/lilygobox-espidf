@@ -76,8 +76,8 @@ LvglPort::~LvglPort() {
   }
 }
 
-bool LvglPort::Init(
-    ScreenProvider* screen, KeyboardExpansionProvider* keyboard) {
+bool LvglPort::Init(ScreenProvider* screen, KeyboardExpansionProvider* keyboard,
+    EncoderProvider* encoder) {
   if (screen == nullptr) {
     return false;
   }
@@ -89,6 +89,8 @@ bool LvglPort::Init(
   }
 
   screen_ = screen;
+  touch_ = screen->TouchProvider();
+  encoder_ = encoder;
   keyboard_ = keyboard;
   lv_init();
 
@@ -119,15 +121,35 @@ bool LvglPort::Init(
         "PPA rotation init failed, using LVGL software rotation\n");
   }
 
-  input_device_ = lv_indev_create();
-  if (input_device_ == nullptr) {
-    return false;
+  if (touch_ != nullptr) {
+    input_device_ = lv_indev_create();
+    if (input_device_ == nullptr) {
+      return false;
+    }
+    lv_indev_set_type(input_device_, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_user_data(input_device_, this);
+    lv_indev_set_read_cb(input_device_, TouchReadCallback);
+    lv_indev_set_display(input_device_, lvgl_display_);
+    lv_indev_set_long_press_repeat_time(
+        input_device_, kKeyboardRepeatIntervalMs);
   }
-  lv_indev_set_type(input_device_, LV_INDEV_TYPE_POINTER);
-  lv_indev_set_user_data(input_device_, this);
-  lv_indev_set_read_cb(input_device_, TouchReadCallback);
-  lv_indev_set_display(input_device_, lvgl_display_);
-  lv_indev_set_long_press_repeat_time(input_device_, kKeyboardRepeatIntervalMs);
+
+  if (encoder_ != nullptr) {
+    encoder_group_ = lv_group_create();
+    encoder_input_device_ = lv_indev_create();
+    if (encoder_group_ == nullptr || encoder_input_device_ == nullptr) {
+      return false;
+    }
+    // 不设为默认组，避免 LVGL 控件构造函数自动加入隐藏页面和装饰按钮。
+    lv_group_set_wrap(encoder_group_, true);
+    lv_indev_set_type(encoder_input_device_, LV_INDEV_TYPE_ENCODER);
+    lv_indev_set_user_data(encoder_input_device_, this);
+    lv_indev_set_display(encoder_input_device_, lvgl_display_);
+    lv_indev_set_group(encoder_input_device_, encoder_group_);
+    lv_indev_set_read_cb(encoder_input_device_, EncoderReadCallback);
+    encoder_input_.Init(encoder_, encoder_input_device_, encoder_group_,
+        [this]() { return IsInputBlocked() || IsDisplayFlushPaused(); });
+  }
 
   if (keyboard_ != nullptr) {
     keyboard_group_ = lv_group_create();
@@ -205,6 +227,20 @@ bool LvglPort::Start() {
   return result == pdPASS;
 }
 
+void LvglPort::SetEncoderCallbacks(std::function<bool()> prepare,
+    std::function<void()> back, std::function<bool()> editing_back,
+    std::function<bool(bool active, int32_t position)> touch_drag) {
+  encoder_input_.SetCallbacks(std::move(prepare), std::move(back),
+      std::move(editing_back), std::move(touch_drag));
+}
+
+void LvglPort::EncoderReadCallback(lv_indev_t* indev, lv_indev_data_t* data) {
+  auto* self = static_cast<LvglPort*>(lv_indev_get_user_data(indev));
+  if (self == nullptr) return;
+  self->encoder_input_.Read(
+      data, self->IsInputBlocked(), self->IsDisplayFlushPaused());
+}
+
 void LvglPort::SetKeyboardInputEventCallback(
     KeyboardInputEventCallback callback) {
   keyboard_input_event_callback_ = std::move(callback);
@@ -264,7 +300,7 @@ bool LvglPort::ReadTouch(TouchPoint* point, bool* access_available) {
   if (access_available != nullptr) {
     *access_available = false;
   }
-  if (point == nullptr || screen_ == nullptr || IsDisplayFlushPaused()) {
+  if (point == nullptr || touch_ == nullptr || IsDisplayFlushPaused()) {
     return false;
   }
 
@@ -307,6 +343,11 @@ bool LvglPort::ReadTouchPoints(
 bool LvglPort::ReadHardwareTouch(TouchReadMode mode, TouchPoint* points,
     size_t max_points, size_t* point_count, bool input_must_be_enabled,
     bool* access_available) {
+  if (touch_ == nullptr) {
+    if (point_count != nullptr) *point_count = 0;
+    if (access_available != nullptr) *access_available = false;
+    return false;
+  }
   if (access_available != nullptr) {
     *access_available = false;
   }
@@ -326,9 +367,9 @@ bool LvglPort::ReadHardwareTouch(TouchReadMode mode, TouchPoint* points,
   bool touched = false;
   if (can_access) {
     if (mode == TouchReadMode::kMultiPoint) {
-      touched = screen_->ReadScreenTouchPoints(points, max_points, point_count);
+      touched = touch_->ReadScreenTouchPoints(points, max_points, point_count);
     } else {
-      touched = screen_->ReadScreenTouch(&points[0]);
+      touched = touch_->ReadScreenTouch(&points[0]);
       *point_count = touched ? 1 : 0;
     }
   }

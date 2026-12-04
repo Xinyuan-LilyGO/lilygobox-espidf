@@ -21,12 +21,21 @@ namespace {
 constexpr uint32_t kBatteryRefreshPeriodMs = 1000;
 constexpr char kBatteryCapacityAcceptedChars[] = "0123456789";
 constexpr size_t kBatteryCapacityMaximumLength = 5;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kBatteryCardHeight = 120;
+constexpr int kBatteryCardInnerPadding = 18;
+constexpr int kBatteryCardRadius = 24;
+constexpr int kBatteryFillRadius = 0;
+constexpr int kBatteryMainTextTop = 16;
+constexpr int kBatteryStatusTextTop = 82;
+#else
 constexpr int kBatteryCardHeight = 190;
 constexpr int kBatteryCardInnerPadding = 28;
 constexpr int kBatteryCardRadius = 40;
 constexpr int kBatteryFillRadius = 0;
 constexpr int kBatteryMainTextTop = 42;
 constexpr int kBatteryStatusTextTop = 128;
+#endif
 constexpr int kBatteryStatusIconLeft = kBatteryCardInnerPadding - 8;
 constexpr int kBatteryStatusIconTop = kBatteryStatusTextTop - 2;
 constexpr int kBatteryStatusChargingTextLeft = kBatteryCardInnerPadding + 24;
@@ -704,7 +713,12 @@ bool BuildPowerBatteryContent(lv_obj_t* body, SettingsViewState* state) {
   if (!CreateBatteryOverviewCard(body, state, y)) {
     return false;
   }
-  y += 212;
+  y += kBatteryCardHeight +
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+       16;
+#else
+       22;
+#endif
   if (!CreateArrowRow(body, "Current mode", "Balanced", y, state->config.width,
           nullptr, state)) {
     return false;

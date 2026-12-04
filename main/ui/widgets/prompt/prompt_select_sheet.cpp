@@ -7,6 +7,7 @@
 
 #include "ui/input/back_navigation_controller.h"
 #include "ui/input/press_cancel.h"
+#include "ui/widgets/prompt/compact_prompt_layout.h"
 #include "ui/widgets/prompt/prompt_sheet.h"
 
 namespace lilygo_box::ui {
@@ -136,6 +137,10 @@ bool CreatePromptSelectOptionRow(lv_obj_t* parent,
   if (label == nullptr) {
     return false;
   }
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_set_width(label, config.sheet_width - 2 * config.inner_padding - 40);
+  lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+#endif
   lv_obj_align(label, LV_ALIGN_LEFT_MID, config.inner_padding, 0);
 
   if (selected && config.check_icon != nullptr && config.icon_font != nullptr) {
@@ -200,7 +205,24 @@ void ClosePromptSelectSheet(PromptSelectSheetState* state) {
 }
 
 bool ShowPromptSelectSheet(
-    lv_obj_t* parent, const PromptSelectSheetConfig& config) {
+    lv_obj_t* parent, const PromptSelectSheetConfig& requested_config) {
+  auto config = requested_config;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  config.side_margin = std::min(config.side_margin, 20);
+  config.bottom_margin = std::min(config.bottom_margin, 12);
+  config.sheet_width = std::min(config.sheet_width, config.screen_width - 2 * config.side_margin);
+  config.side_margin = (config.screen_width - config.sheet_width) / 2;
+  config.sheet_height = std::min(config.sheet_height, config.screen_height - 56 - config.bottom_margin);
+  config.sheet_radius = std::min(config.sheet_radius, 24);
+  config.inner_padding = std::min(config.inner_padding, 16);
+  config.option_height = std::min(config.option_height, 44);
+  config.button_height = std::min(config.button_height, 44);
+  config.title_font = CompactPromptTextFont(config.title_font);
+  config.message_font = CompactPromptTextFont(config.message_font);
+  config.option_font = CompactPromptTextFont(config.option_font);
+  config.cancel_font = CompactPromptTextFont(config.cancel_font);
+  config.icon_font = &lvgl_font_material_symbols_32;
+#endif
   if (parent == nullptr || config.state == nullptr ||
       config.screen_width <= 0 || config.screen_height <= 0 ||
       config.sheet_width <= 0 || config.sheet_height <= 0 ||

@@ -37,10 +37,12 @@
 #include "hal/providers/providers.h"
 #include "ui/animation/transition_animation.h"
 #include "ui/input/back_navigation_controller.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/input/press_cancel.h"
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/theme/theme_provider.h"
+#include "ui/views/app_view_layout.h"
 #include "ui/widgets/shared_keyboard.h"
 
 namespace lilygo_box::ui {
@@ -72,8 +74,13 @@ constexpr int kTestButtonGap = 60;
 constexpr int kTestButtonCenterOffset = (kTestButtonWidth + kTestButtonGap) / 2;
 constexpr int kTestStartButtonWidth = 240;
 constexpr int kTestStartButtonHeight = 78;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kKeyboardTestTextAreaHeight = 100;
+constexpr int kKeyboardTestTextAreaTop = 72;
+#else
 constexpr int kKeyboardTestTextAreaHeight = 420;
 constexpr int kKeyboardTestTextAreaTop = 116;
+#endif
 constexpr int kKeyboardTestTextAreaRadius = 22;
 constexpr int kKeyboardTestKeyboardHeightPercent = 40;
 constexpr size_t kKeyboardTestMaximumTextLength = 2048;
@@ -246,6 +253,7 @@ struct CitViewState {
   std::array<lv_obj_t*, kTouchDisplayPointCount> touch_point_markers = {};
   int width = 0;
   int height = 0;
+  bool compact = false;
   hal::LvglPort* lvgl_port = nullptr;
   hal::DeviceDiagnosticsProvider* diagnostics_provider = nullptr;
   hal::DeviceInfoProvider* device_info_provider = nullptr;
@@ -325,6 +333,12 @@ void SetTextStyle(lv_obj_t* object, lv_color_t color, const lv_font_t* font) {
 }
 
 /**
+ * @brief 获取 24 号 Google Sans 字体
+ * @return 字体指针
+ */
+const lv_font_t* Font24() { return &lvgl_font_google_sans_flex_24; }
+
+/**
  * @brief 获取 28 号 Google Sans 字体
  * @return 字体指针
  */
@@ -337,10 +351,42 @@ const lv_font_t* Font28() { return &lvgl_font_google_sans_flex_28; }
 const lv_font_t* Font32() { return &lvgl_font_google_sans_flex_32; }
 
 /**
+ * @brief 获取 36 号 Google Sans 字体
+ * @return 字体指针
+ */
+const lv_font_t* Font36() { return &lvgl_font_google_sans_flex_36; }
+
+/**
  * @brief 获取 48 号 Google Sans 字体
  * @return 字体指针
  */
 const lv_font_t* Font48() { return &lvgl_font_google_sans_flex_48; }
+
+int CitTitleTop(bool compact) { return compact ? 40 : kTitleTop; }
+int CitListTop(bool compact) { return compact ? 88 : kListTop; }
+int CitListTopPadding(bool compact) { return compact ? 6 : kListTopPadding; }
+int CitRowHeight(bool compact) { return compact ? 52 : kRowHeight; }
+int CitButtonBarHeight(bool compact) {
+  return compact ? 66 : kTestButtonBarHeight;
+}
+int CitButtonWidth(bool compact) { return compact ? 148 : kTestButtonWidth; }
+int CitButtonHeight(bool compact) { return compact ? 44 : kTestButtonHeight; }
+int CitButtonGap(bool compact) { return compact ? 32 : kTestButtonGap; }
+int CitStartButtonWidth(bool compact) {
+  return compact ? 172 : kTestStartButtonWidth;
+}
+int CitStartButtonHeight(bool compact) {
+  return compact ? 48 : kTestStartButtonHeight;
+}
+const lv_font_t* CitTitleFont(bool compact) {
+  return compact ? Font36() : Font48();
+}
+const lv_font_t* CitRowFont(bool compact) {
+  return compact ? Font24() : Font32();
+}
+const lv_font_t* CitBodyFont(bool compact) {
+  return compact ? Font24() : Font28();
+}
 
 /**
  * @brief 获取 32 号 Material Symbols 图标字体
@@ -385,8 +431,8 @@ void SetMicrophoneNeedleValue(void* context, int32_t value) {
   }
 
   state->microphone_display_level = value;
-  lv_scale_set_line_needle_value(
-      state->microphone_scale, state->microphone_needle, 150, value);
+  lv_scale_set_line_needle_value(state->microphone_scale,
+      state->microphone_needle, state->compact ? 72 : 150, value);
 }
 
 /**
@@ -3038,6 +3084,10 @@ bool IsActivePointerInsideObject(lv_obj_t* object) {
   if (indev == nullptr) {
     return false;
   }
+  // 编码器与键盘输入没有指针坐标，不应按触摸坐标越界取消点击。
+  if (lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER) {
+    return true;
+  }
 
   lv_point_t point = {};
   lv_indev_get_point(indev, &point);
@@ -3219,6 +3269,10 @@ bool ReadTouchTracePoint(CitViewState* state, lv_point_t* local_point) {
   lv_indev_t* indev = lv_indev_active();
   if (indev == nullptr) {
     return false;
+  }
+  // 编码器与键盘输入没有指针坐标，不应按触摸坐标越界取消点击。
+  if (lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER) {
+    return true;
   }
 
   lv_point_t screen_point = {};
@@ -3414,6 +3468,24 @@ bool ShowScreenColorOverlay(CitViewState* state) {
     lv_obj_set_style_pad_all(overlay, 0, LV_PART_MAIN);
     lv_obj_add_event_cb(
         overlay, ScreenColorOverlayEventCallback, LV_EVENT_CLICKED, state);
+    RegisterEncoderNavigationScope(overlay);
+    lv_obj_t* hit = lv_obj_create(overlay);
+    if (hit == nullptr) {
+      lv_obj_delete(overlay);
+      state->screen_color_overlay = nullptr;
+      return false;
+    }
+    lv_obj_set_size(hit, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_pos(hit, 0, 0);
+    lv_obj_add_flag(hit, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(hit, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_opa(hit, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(hit, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(hit, 0, LV_PART_MAIN);
+    lv_obj_add_event_cb(
+        hit, ScreenColorOverlayEventCallback, LV_EVENT_CLICKED, state);
+    lv_obj_add_flag(hit, LV_OBJ_FLAG_USER_2);
+    RegisterEncoderNavigationControl(hit);
     if (!RegisterBackNavigationHandler(
             overlay, [state]() { HideScreenColorOverlay(state); })) {
       lv_obj_delete(overlay);
@@ -3569,9 +3641,10 @@ lv_obj_t* CreateTestActionButton(lv_obj_t* parent, const char* text,
     return nullptr;
   }
 
-  lv_obj_set_size(button, kTestButtonWidth, kTestButtonHeight);
+  const bool compact = state != nullptr && state->compact;
+  lv_obj_set_size(button, CitButtonWidth(compact), CitButtonHeight(compact));
   lv_obj_align(button, align, x, 0);
-  lv_obj_set_style_radius(button, 10, LV_PART_MAIN);
+  lv_obj_set_style_radius(button, compact ? 8 : 10, LV_PART_MAIN);
   lv_obj_set_style_bg_color(button, lv_color_hex(color), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_shadow_width(button, 0, LV_PART_MAIN);
@@ -3583,8 +3656,8 @@ lv_obj_t* CreateTestActionButton(lv_obj_t* parent, const char* text,
   lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, state);
   AddTouchTraceEventCallbacks(button, state);
 
-  lv_obj_t* label =
-      CreateLabel(button, text, lv_color_hex(text_color), Font28());
+  lv_obj_t* label = CreateLabel(
+      button, text, lv_color_hex(text_color), CitBodyFont(compact));
   if (label == nullptr) {
     lv_obj_delete(button);
     return nullptr;
@@ -3608,9 +3681,11 @@ lv_obj_t* CreateCenterButton(lv_obj_t* parent, const char* text,
     return nullptr;
   }
 
-  lv_obj_set_size(button, kTestStartButtonWidth, kTestStartButtonHeight);
+  const bool compact = state != nullptr && state->compact;
+  lv_obj_set_size(
+      button, CitStartButtonWidth(compact), CitStartButtonHeight(compact));
   lv_obj_center(button);
-  lv_obj_set_style_radius(button, 12, LV_PART_MAIN);
+  lv_obj_set_style_radius(button, compact ? 10 : 12, LV_PART_MAIN);
   lv_obj_set_style_bg_color(
       button, lv_color_hex(theme::FixedColors().action), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
@@ -3624,8 +3699,8 @@ lv_obj_t* CreateCenterButton(lv_obj_t* parent, const char* text,
     lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, state);
   }
 
-  lv_obj_t* label = CreateLabel(
-      button, text, lv_color_hex(theme::FixedColors().on_action), Font28());
+  lv_obj_t* label = CreateLabel(button, text,
+      lv_color_hex(theme::FixedColors().on_action), CitBodyFont(compact));
   if (label == nullptr) {
     lv_obj_delete(button);
     return nullptr;
@@ -3646,9 +3721,12 @@ lv_obj_t* CreateTestButtonBar(lv_obj_t* parent, CitViewState* state) {
     return nullptr;
   }
 
+  const bool compact = state != nullptr && state->compact;
+  const int button_center_offset =
+      (CitButtonWidth(compact) + CitButtonGap(compact)) / 2;
   lv_obj_remove_flag(button_bar, LV_OBJ_FLAG_SCROLLABLE);
   AddTouchTraceEventCallbacks(button_bar, state);
-  lv_obj_set_size(button_bar, LV_PCT(100), kTestButtonBarHeight);
+  lv_obj_set_size(button_bar, LV_PCT(100), CitButtonBarHeight(compact));
   lv_obj_align(button_bar, LV_ALIGN_BOTTOM_MID, 0, 0);
   lv_obj_set_style_bg_color(button_bar,
       lv_color_hex(theme::ActiveThemeColors().surface_container_low),
@@ -3661,11 +3739,11 @@ lv_obj_t* CreateTestButtonBar(lv_obj_t* parent, CitViewState* state) {
   if (CreateTestActionButton(button_bar, "FAIL",
           theme::ActiveThemeColors().button_secondary,
           theme::ActiveThemeColors().on_button_secondary, LV_ALIGN_CENTER,
-          -kTestButtonCenterOffset, TestFailButtonEventCallback,
+          -button_center_offset, TestFailButtonEventCallback,
           state) == nullptr ||
       CreateTestActionButton(button_bar, "PASS", theme::FixedColors().action,
           theme::FixedColors().on_action, LV_ALIGN_CENTER,
-          kTestButtonCenterOffset, TestPassButtonEventCallback,
+          button_center_offset, TestPassButtonEventCallback,
           state) == nullptr) {
     lv_obj_delete(button_bar);
     return nullptr;
@@ -3726,8 +3804,13 @@ const char* GetTestHint(const app::CitTestEntry& entry) {
  * @return 创建成功返回对象指针，否则返回 nullptr
  */
 lv_obj_t* CreateDataLabel(lv_obj_t* parent, const char* text) {
-  lv_obj_t* label = CreateLabel(parent, text,
-      lv_color_hex(theme::ActiveThemeColors().on_surface), Font28());
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  const lv_font_t* font = Font24();
+#else
+  const lv_font_t* font = Font28();
+#endif
+  lv_obj_t* label = CreateLabel(
+      parent, text, lv_color_hex(theme::ActiveThemeColors().on_surface), font);
   if (label == nullptr) {
     return nullptr;
   }
@@ -3750,6 +3833,7 @@ void SetTestContentVerticalScrollEnabled(lv_obj_t* content, bool enabled) {
 
   if (!enabled) {
     lv_obj_remove_flag(content, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(content, LV_OBJ_FLAG_USER_4);
     lv_obj_set_scrollbar_mode(content, LV_SCROLLBAR_MODE_OFF);
     return;
   }
@@ -4058,13 +4142,16 @@ bool AddMicrophoneContent(lv_obj_t* content, CitViewState* state) {
     return false;
   }
 
+  const bool compact = state->compact;
+  const int scale_size = compact ? 180 : 360;
+  const int needle_length = compact ? 72 : 150;
   lv_obj_t* scale = lv_scale_create(content);
   if (scale == nullptr) {
     return false;
   }
   state->microphone_scale = scale;
-  lv_obj_set_size(scale, 360, 360);
-  lv_obj_align(scale, LV_ALIGN_TOP_MID, 0, 36);
+  lv_obj_set_size(scale, scale_size, scale_size);
+  lv_obj_align(scale, LV_ALIGN_TOP_MID, 0, compact ? 4 : 36);
   lv_scale_set_mode(scale, LV_SCALE_MODE_ROUND_INNER);
   lv_obj_set_style_bg_opa(scale, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_bg_color(scale, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
@@ -4073,8 +4160,8 @@ bool AddMicrophoneContent(lv_obj_t* content, CitViewState* state) {
   lv_scale_set_label_show(scale, true);
   lv_scale_set_total_tick_count(scale, 51);
   lv_scale_set_major_tick_every(scale, 5);
-  lv_obj_set_style_length(scale, 5, LV_PART_ITEMS);
-  lv_obj_set_style_length(scale, 10, LV_PART_INDICATOR);
+  lv_obj_set_style_length(scale, compact ? 3 : 5, LV_PART_ITEMS);
+  lv_obj_set_style_length(scale, compact ? 6 : 10, LV_PART_INDICATOR);
   lv_scale_set_range(scale, 0, 100);
   lv_scale_set_angle_range(scale, 270);
   lv_scale_set_rotation(scale, 135);
@@ -4084,34 +4171,36 @@ bool AddMicrophoneContent(lv_obj_t* content, CitViewState* state) {
     return false;
   }
   state->microphone_needle = needle;
-  lv_obj_set_style_line_width(needle, 3, LV_PART_MAIN);
+  lv_obj_set_style_line_width(needle, compact ? 2 : 3, LV_PART_MAIN);
   lv_obj_set_style_line_rounded(needle, true, LV_PART_MAIN);
-  lv_scale_set_line_needle_value(scale, needle, 150, 0);
+  lv_scale_set_line_needle_value(scale, needle, needle_length, 0);
 
   lv_obj_t* label = CreateLabel(content, "microphone data:\nlevel: waiting",
-      lv_color_hex(theme::ActiveThemeColors().on_surface), Font28());
+      lv_color_hex(theme::ActiveThemeColors().on_surface),
+      CitBodyFont(compact));
   if (label == nullptr) {
     return false;
   }
   state->test_data_label = label;
   lv_obj_set_width(label, LV_PCT(100));
   lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-  lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 420);
+  lv_obj_align(label, LV_ALIGN_TOP_MID, 0, compact ? 192 : 420);
 
   lv_obj_t* switch_label = CreateLabel(content, "adc -> dac",
-      lv_color_hex(theme::ActiveThemeColors().on_surface), Font28());
+      lv_color_hex(theme::ActiveThemeColors().on_surface),
+      CitBodyFont(compact));
   if (switch_label == nullptr) {
     return false;
   }
-  lv_obj_align(switch_label, LV_ALIGN_TOP_MID, 0, 560);
+  lv_obj_align(switch_label, LV_ALIGN_TOP_MID, 0, compact ? 276 : 560);
 
   lv_obj_t* switch_object = lv_switch_create(content);
   if (switch_object == nullptr) {
     return false;
   }
   state->microphone_adc_to_dac_switch = switch_object;
-  lv_obj_set_size(switch_object, 90, 50);
-  lv_obj_align(switch_object, LV_ALIGN_TOP_MID, 0, 610);
+  lv_obj_set_size(switch_object, compact ? 68 : 90, compact ? 36 : 50);
+  lv_obj_align(switch_object, LV_ALIGN_TOP_MID, 0, compact ? 310 : 610);
   lv_obj_set_style_bg_color(switch_object,
       lv_color_hex(theme::FixedColors().action),
       kSwitchCheckedIndicatorSelector);
@@ -4139,7 +4228,8 @@ bool CreateImuMagneticDial(lv_obj_t* content, CitViewState* state) {
   lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(
       content, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_row(content, 24, LV_PART_MAIN);
+  const bool compact = state->compact;
+  lv_obj_set_style_pad_row(content, compact ? 10 : 24, LV_PART_MAIN);
 
   const auto& colors = theme::ActiveThemeColors();
   state->imu_magnetic_dial = lv_obj_create(content);
@@ -4150,7 +4240,8 @@ bool CreateImuMagneticDial(lv_obj_t* content, CitViewState* state) {
   lv_obj_remove_style_all(dial);
   lv_obj_remove_flag(dial, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_remove_flag(dial, LV_OBJ_FLAG_CLICKABLE);
-  const int diameter = std::min(kImuMagneticDialSize, state->width - 48);
+  const int diameter =
+      std::min(compact ? 140 : kImuMagneticDialSize, state->width - 48);
   lv_obj_set_size(dial, diameter, diameter);
   lv_obj_set_style_radius(dial, LV_RADIUS_CIRCLE, LV_PART_MAIN);
   lv_obj_set_style_border_width(dial, 2, LV_PART_MAIN);
@@ -4169,12 +4260,12 @@ bool CreateImuMagneticDial(lv_obj_t* content, CitViewState* state) {
   lv_obj_add_flag(state->imu_magnetic_pointer, LV_OBJ_FLAG_HIDDEN);
 
   state->imu_magnetic_angle = CreateLabel(
-      content, "--", lv_color_hex(colors.on_surface), Font28());
+      content, "--", lv_color_hex(colors.on_surface), CitBodyFont(compact));
   if (state->imu_magnetic_angle == nullptr) {
     return false;
   }
   state->imu_magnetic_calibration_label = CreateLabel(content, "Uncalibrated",
-      lv_color_hex(colors.on_surface_variant), Font28());
+      lv_color_hex(colors.on_surface_variant), CitBodyFont(compact));
   if (state->imu_magnetic_calibration_label == nullptr) {
     return false;
   }
@@ -4239,14 +4330,15 @@ bool CreateGpsCoordinateContent(lv_obj_t* content, CitViewState* state) {
   lv_obj_remove_style_all(coordinates);
   lv_obj_remove_flag(coordinates, LV_OBJ_FLAG_SCROLLABLE);
   constexpr int kLineSpace = 4;
-  const int group_height = Font28()->line_height * 4 + kLineSpace * 3;
-  const int group_gap = Font28()->line_height;
+  const lv_font_t* font = CitBodyFont(state->compact);
+  const int group_height = font->line_height * 4 + kLineSpace * 3;
+  const int group_gap = font->line_height;
   lv_obj_set_size(coordinates, LV_PCT(100), group_height * 2 + group_gap);
   lv_obj_set_flex_flow(coordinates, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(coordinates, group_gap, LV_PART_MAIN);
   for (size_t i = 0; i < state->gps_coordinate_labels.size(); ++i) {
     lv_obj_t* label = CreateLabel(coordinates, "",
-        lv_color_hex(theme::ActiveThemeColors().on_surface), Font28());
+        lv_color_hex(theme::ActiveThemeColors().on_surface), font);
     if (label == nullptr) {
       return false;
     }
@@ -4285,7 +4377,13 @@ bool CreateGpsSatelliteRow(lv_obj_t* parent,
   for (size_t column = 0; column < cells->size(); ++column) {
     (*cells)[column] = CreateLabel(row, header ? kHeadings[column] : "--",
         lv_color_hex(header ? colors.on_surface_variant : colors.on_surface),
-        Font28());
+        CitBodyFont(
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+            true
+#else
+            false
+#endif
+            ));
     if ((*cells)[column] == nullptr) {
       return false;
     }
@@ -4310,7 +4408,7 @@ bool CreateGpsSatelliteList(lv_obj_t* content, CitViewState* state) {
   lv_obj_set_style_pad_row(content, 12, LV_PART_MAIN);
   state->gps_satellite_summary = CreateLabel(content, "",
       lv_color_hex(theme::ActiveThemeColors().on_surface),
-      Font28());
+      CitBodyFont(state->compact));
   if (state->gps_satellite_summary == nullptr) {
     return false;
   }
@@ -4499,7 +4597,7 @@ bool AddKeyboardContent(lv_obj_t* content, CitViewState* state) {
     return false;
   }
   state->test_data_label = state->keyboard_test_key_label;
-  lv_obj_set_height(state->keyboard_test_key_label, 88);
+  lv_obj_set_height(state->keyboard_test_key_label, state->compact ? 56 : 88);
 
   lv_obj_t* text_area = lv_textarea_create(content);
   if (text_area == nullptr) {
@@ -4515,7 +4613,7 @@ bool AddKeyboardContent(lv_obj_t* content, CitViewState* state) {
   lv_textarea_set_accepted_chars(text_area, kKeyboardTestAcceptedChars);
   lv_textarea_set_placeholder_text(
       text_area, "Type all supported characters here...");
-  lv_obj_set_style_text_font(text_area, Font28(), LV_PART_MAIN);
+  lv_obj_set_style_text_font(text_area, CitBodyFont(state->compact), LV_PART_MAIN);
   lv_obj_set_style_text_color(text_area,
       lv_color_hex(theme::ActiveThemeColors().on_surface), LV_PART_MAIN);
   lv_obj_set_style_bg_color(text_area,
@@ -4796,6 +4894,7 @@ bool ShowCitTest(CitViewState* state, size_t index) {
   }
   state->test_page = page;
   state->test_page_closing = false;
+  RegisterEncoderNavigationScope(page);
   if (!RegisterBackNavigationHandler(page, [state]() { ShowCitList(state); })) {
     DeleteTestPage(state);
     return false;
@@ -4810,34 +4909,38 @@ bool ShowCitTest(CitViewState* state, size_t index) {
   lv_obj_set_style_border_width(page, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(page, 0, LV_PART_MAIN);
 
+  const bool compact = state->compact;
   const int title_width = state->width - 2 * kTitleLeft;
-  lv_obj_t* title = CreateLabel(
-      page, row.entry->name, lv_color_hex(kCitTitleColor), Font48());
+  lv_obj_t* title = CreateLabel(page, row.entry->name,
+      lv_color_hex(kCitTitleColor), CitTitleFont(compact));
   if (title == nullptr) {
     DeleteTestPage(state);
     return false;
   }
-  lv_obj_set_size(title, title_width, 70);
+  lv_obj_set_size(title, title_width, compact ? 42 : 70);
   lv_label_set_long_mode(title, LV_LABEL_LONG_SCROLL_CIRCULAR);
-  lv_obj_align(title, LV_ALIGN_TOP_LEFT, kTitleLeft, kTitleTop);
+  lv_obj_align(title, LV_ALIGN_TOP_LEFT, kTitleLeft, CitTitleTop(compact));
 
-  lv_obj_t* content = lv_obj_create(page);
+  const bool has_encoder = state->lvgl_port != nullptr &&
+                           state->lvgl_port->encoder_group() != nullptr;
+  lv_obj_t* content = has_encoder ? CreateEncoderNavigationScrollArea(page)
+                                  : lv_obj_create(page);
   if (content == nullptr) {
     DeleteTestPage(state);
     return false;
   }
   state->test_content = content;
   SetTestContentVerticalScrollEnabled(content, true);
-  lv_obj_set_size(
-      content, LV_PCT(100), state->height - kListTop - kTestButtonBarHeight);
+  lv_obj_set_size(content, LV_PCT(100),
+      state->height - CitListTop(compact) - CitButtonBarHeight(compact));
   lv_obj_set_style_bg_color(content,
       lv_color_hex(theme::ActiveThemeColors().surface_container_low),
       LV_PART_MAIN);
   lv_obj_set_style_bg_opa(content, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_radius(content, 0, LV_PART_MAIN);
   lv_obj_set_style_border_width(content, 0, LV_PART_MAIN);
-  lv_obj_set_style_pad_all(content, 24, LV_PART_MAIN);
-  lv_obj_align(content, LV_ALIGN_TOP_MID, 0, kListTop);
+  lv_obj_set_style_pad_all(content, compact ? 12 : 24, LV_PART_MAIN);
+  lv_obj_align(content, LV_ALIGN_TOP_MID, 0, CitListTop(compact));
 
   if (!PopulateTestContent(content, state, *row.entry)) {
     DeleteTestPage(state);
@@ -4910,9 +5013,11 @@ lv_obj_t* CreateStatusRow(
     return nullptr;
   }
 
+  const bool compact = state->compact;
+  const int row_height = CitRowHeight(compact);
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_size(row, LV_PCT(100), kRowHeight);
+  lv_obj_set_size(row, LV_PCT(100), row_height);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
@@ -4926,7 +5031,7 @@ lv_obj_t* CreateStatusRow(
   lv_obj_remove_flag(pressed_background, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_remove_flag(pressed_background, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(pressed_background, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_set_size(pressed_background, LV_PCT(100), kRowPressedHeight);
+  lv_obj_set_size(pressed_background, LV_PCT(100), row_height);
   lv_obj_align(pressed_background, LV_ALIGN_TOP_MID, 0, 0);
   lv_obj_set_style_bg_color(pressed_background,
       lv_color_hex(theme::ActiveThemeColors().state_layer), LV_PART_MAIN);
@@ -4944,8 +5049,8 @@ lv_obj_t* CreateStatusRow(
     return nullptr;
   }
 
-  lv_obj_t* name_label =
-      CreateLabel(row, entry.name, GetStatusColor(status), Font32());
+  lv_obj_t* name_label = CreateLabel(
+      row, entry.name, GetStatusColor(status), CitRowFont(compact));
   if (name_label == nullptr) {
     lv_obj_delete(row);
     return nullptr;
@@ -5015,6 +5120,9 @@ bool AddCitRows(
       !state->keyboard_expansion_nfc_test_hidden;
   for (size_t i = 0; i < catalog.entry_count; ++i) {
     const app::CitTestEntry& entry = catalog.entries[i];
+    if (IsEntryId(entry, "gps") && state->gps == nullptr) {
+      continue;
+    }
     if (IsEntryId(entry, "keyboard") && !show_keyboard_expansion_test) {
       continue;
     }
@@ -5159,6 +5267,7 @@ lv_obj_t* CreateCitView(lv_obj_t* parent, const app::AppEntry& app_entry,
   state->root = container;
   state->width = config.width;
   state->height = config.height;
+  state->compact = UseCompactAppLayout(config);
   state->test_statuses.fill(app::CitTestStatus::kPending);
   lv_obj_add_event_cb(container, CitViewDeleteCallback, LV_EVENT_DELETE, state);
 
@@ -5172,23 +5281,27 @@ lv_obj_t* CreateCitView(lv_obj_t* parent, const app::AppEntry& app_entry,
   lv_obj_set_size(container, config.width, config.height);
   lv_obj_align(container, LV_ALIGN_CENTER, 0, 0);
 
-  lv_obj_t* title_weight = CreateLabel(
-      container, app_entry.title, lv_color_hex(kCitTitleColor), Font48());
+  const bool compact = state->compact;
+  const int title_top = CitTitleTop(compact);
+  const int title_height = compact ? 42 : 58;
+  const int list_top = CitListTop(compact);
+  lv_obj_t* title_weight = CreateLabel(container, app_entry.title,
+      lv_color_hex(kCitTitleColor), CitTitleFont(compact));
   if (title_weight == nullptr) {
     lv_obj_delete(container);
     return nullptr;
   }
-  lv_obj_set_size(title_weight, config.width - 2 * kTitleLeft, 58);
-  lv_obj_align(title_weight, LV_ALIGN_TOP_LEFT, kTitleLeft + 1, kTitleTop);
+  lv_obj_set_size(title_weight, config.width - 2 * kTitleLeft, title_height);
+  lv_obj_align(title_weight, LV_ALIGN_TOP_LEFT, kTitleLeft + 1, title_top);
 
-  lv_obj_t* title = CreateLabel(
-      container, app_entry.title, lv_color_hex(kCitTitleColor), Font48());
+  lv_obj_t* title = CreateLabel(container, app_entry.title,
+      lv_color_hex(kCitTitleColor), CitTitleFont(compact));
   if (title == nullptr) {
     lv_obj_delete(container);
     return nullptr;
   }
-  lv_obj_set_size(title, config.width - 2 * kTitleLeft, 58);
-  lv_obj_align(title, LV_ALIGN_TOP_LEFT, kTitleLeft, kTitleTop);
+  lv_obj_set_size(title, config.width - 2 * kTitleLeft, title_height);
+  lv_obj_align(title, LV_ALIGN_TOP_LEFT, kTitleLeft, title_top);
 
   const app::CitTestCatalog& catalog = app::GetCitTestCatalog();
   lv_obj_t* list = lv_obj_create(container);
@@ -5197,8 +5310,8 @@ lv_obj_t* CreateCitView(lv_obj_t* parent, const app::AppEntry& app_entry,
     return nullptr;
   }
   state->list_page = list;
-  lv_obj_set_size(list, config.width, config.height - kListTop);
-  lv_obj_align(list, LV_ALIGN_TOP_MID, 0, kListTop);
+  lv_obj_set_size(list, config.width, config.height - list_top);
+  lv_obj_align(list, LV_ALIGN_TOP_MID, 0, list_top);
   lv_obj_set_style_bg_color(list,
       lv_color_hex(theme::ActiveThemeColors().surface_container_low),
       LV_PART_MAIN);
@@ -5207,7 +5320,7 @@ lv_obj_t* CreateCitView(lv_obj_t* parent, const app::AppEntry& app_entry,
   lv_obj_set_style_radius(list, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_left(list, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_right(list, 0, LV_PART_MAIN);
-  lv_obj_set_style_pad_top(list, kListTopPadding, LV_PART_MAIN);
+  lv_obj_set_style_pad_top(list, CitListTopPadding(compact), LV_PART_MAIN);
   lv_obj_set_style_pad_bottom(list, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_row(list, 0, LV_PART_MAIN);
   lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);

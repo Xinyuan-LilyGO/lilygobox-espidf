@@ -43,6 +43,11 @@ class Application final {
   void RestartDevice(bool prepare_storage = true);
 
   /**
+   * @brief 初始化失败时关闭外设并切断电池供电，进入彻底关机状态
+   */
+  void ShutdownOnInitFailure();
+
+  /**
    * @brief 在固件安装前熄屏、暂停刷屏并完成存储落盘，保持到重启或安装失败
    * @return 准备完成返回 true，失败时保留原有固件并返回 false
    */

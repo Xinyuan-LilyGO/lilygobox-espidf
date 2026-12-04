@@ -5,7 +5,9 @@
 
 #include <algorithm>
 
+#include "sdkconfig.h"
 #include "ui/resources/fonts/font_assets.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/theme/theme_provider.h"
 #include "ui/wallpaper.h"
@@ -19,6 +21,13 @@ constexpr int kUnlockHintBottom = 46;
 constexpr uint32_t kLockResetAnimationMs = 180;
 constexpr uint32_t kLockUnlockAnimationMs = 220;
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+const lv_font_t* HomeTimeFont() { return &lvgl_font_google_sans_flex_64; }
+const lv_font_t* HomeDateFont() { return &lvgl_font_google_sans_flex_28; }
+const lv_font_t* MaterialOutlineIconFont56() {
+  return &lvgl_font_material_symbols_32;
+}
+#else
 /**
  * @brief 获取锁屏时间字体
  * @return 字体指针
@@ -38,6 +47,7 @@ const lv_font_t* HomeDateFont() { return &lvgl_font_lineseedkr_th_60; }
 const lv_font_t* MaterialOutlineIconFont56() {
   return &lvgl_font_material_symbols_56;
 }
+#endif
 
 /**
  * @brief 设置文本对象的颜色和字体
@@ -105,7 +115,41 @@ lv_obj_t* CreateClockGroup(
   lv_obj_set_size(
       group, options.screen_width - 2 * kLockHorizontalPadding, 282);
   lv_obj_align(group, LV_ALIGN_TOP_LEFT, kLockHorizontalPadding, kLockClockTop);
+  if (options.encoder_navigation && options.screen_height <= 640) {
+    lv_obj_set_y(group, 40);
+  }
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_t* time_label = CreateLabel(group, options.time_text,
+      lv_color_hex(theme::FixedColors().lock_screen_text), HomeTimeFont());
+  if (time_label == nullptr) {
+    lv_obj_delete(group);
+    return nullptr;
+  }
+  lv_obj_set_size(time_label, 320, 68);
+  lv_obj_set_style_text_opa(time_label, 245, LV_PART_MAIN);
+  lv_obj_align(time_label, LV_ALIGN_TOP_LEFT, 0, 0);
+
+  lv_obj_t* date_label = CreateLabel(group, options.date_text,
+      lv_color_hex(theme::FixedColors().lock_screen_text), HomeDateFont());
+  if (date_label == nullptr) {
+    lv_obj_delete(group);
+    return nullptr;
+  }
+  lv_obj_set_size(date_label, 320, 34);
+  lv_obj_set_style_text_opa(date_label, 220, LV_PART_MAIN);
+  lv_obj_align(date_label, LV_ALIGN_TOP_LEFT, 4, 70);
+
+  lv_obj_t* week_label = CreateLabel(group, options.week_text,
+      lv_color_hex(theme::FixedColors().lock_screen_text), HomeDateFont());
+  if (week_label == nullptr) {
+    lv_obj_delete(group);
+    return nullptr;
+  }
+  lv_obj_set_size(week_label, 320, LV_SIZE_CONTENT);
+  lv_obj_set_style_text_opa(week_label, 220, LV_PART_MAIN);
+  lv_obj_align(week_label, LV_ALIGN_TOP_LEFT, 4, 106);
+#else
   lv_obj_t* time_label = CreateLabel(group, options.time_text,
       lv_color_hex(theme::FixedColors().lock_screen_text), HomeTimeFont());
   if (time_label == nullptr) {
@@ -135,6 +179,7 @@ lv_obj_t* CreateClockGroup(
   lv_obj_set_size(week_label, 400, LV_SIZE_CONTENT);
   lv_obj_set_style_text_opa(week_label, 220, LV_PART_MAIN);
   lv_obj_align(week_label, LV_ALIGN_TOP_LEFT, 10, 172);
+#endif
   return group;
 }
 
@@ -194,6 +239,24 @@ lv_obj_t* CreateLockScreenView(
   }
   lv_obj_set_style_text_opa(arrow, 230, LV_PART_MAIN);
   lv_obj_align(arrow, LV_ALIGN_BOTTOM_MID, 0, -kUnlockHintBottom);
+  RegisterEncoderNavigationScope(lock_screen);
+  if (options.encoder_navigation) {
+    RegisterEncoderNavigationControl(arrow);
+    lv_obj_add_flag(arrow, LV_OBJ_FLAG_USER_2);
+    lv_obj_add_event_cb(
+        arrow,
+        [](lv_event_t* event) {
+          const uint32_t key = lv_event_get_key(event);
+          if (key == LV_KEY_LEFT || key == LV_KEY_RIGHT ||
+              key == LV_KEY_UP || key == LV_KEY_DOWN) {
+            auto* lock = static_cast<lv_obj_t*>(lv_event_get_user_data(event));
+            if (lock != nullptr && lv_obj_get_y(lock) == 0) {
+              lv_obj_send_event(lock, LV_EVENT_READY, nullptr);
+            }
+          }
+        },
+        LV_EVENT_KEY, lock_screen);
+  }
 
   lv_obj_move_to_index(lock_screen, -1);
   return lock_screen;

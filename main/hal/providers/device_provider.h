@@ -88,6 +88,12 @@ class DeviceProvider {
   }
 
   /**
+   * @brief 通过电源管理芯片请求切断电池供电，外部供电时仍可能继续运行
+   * @return 命令发送且所需清理成功返回 true，不支持或失败返回 false
+   */
+  virtual bool CutBatteryPowerForShutdown() { return false; }
+
+  /**
    * @brief 读取设备物理音量减按键的原始状态
    * @param pressed 输出按键是否处于按下状态
    * @return 设备支持音量减按键并成功读取时返回 true

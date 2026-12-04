@@ -6,10 +6,16 @@
 #include <cstdint>
 
 #include "lvgl.h"
+#include "sdkconfig.h"
 #include "ui/theme/theme_provider.h"
 
 namespace lilygo_box::ui {
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kNavigationDrawerItemHeight = 56;
+constexpr int kNavigationDrawerTitleTop = 44;
+constexpr int kNavigationDrawerContentTop = 88;
+#else
 constexpr int kNavigationDrawerItemHeight = 96;
 
 // 侧边栏标题顶部位置，避开系统状态栏。
@@ -17,6 +23,7 @@ constexpr int kNavigationDrawerTitleTop = 70;
 
 // 侧边栏首项顶部位置，与标题保持统一间距。
 constexpr int kNavigationDrawerContentTop = 132;
+#endif
 
 // 导航抽屉尺寸、颜色、文本和字体配置。
 struct NavigationDrawerConfig {

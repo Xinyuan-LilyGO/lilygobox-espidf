@@ -11,6 +11,7 @@
 #include "hal/providers/device_info_provider.h"
 #include "hal/providers/device_provider.h"
 #include "hal/providers/ethernet_provider.h"
+#include "hal/providers/encoder_provider.h"
 #include "hal/providers/gps_provider.h"
 #include "hal/providers/haptic_provider.h"
 #include "hal/providers/imu_provider.h"

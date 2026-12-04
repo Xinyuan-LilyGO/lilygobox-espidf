@@ -48,7 +48,9 @@ constexpr int64_t kHeartbeatMs = 15000;
 constexpr size_t kMaxMessageBytes = 1024;
 char g_model_version[65] = {};
 
-#if CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR
+#if CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4
+constexpr char kModel[] = "T-Glasses-P4";
+#elif CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR
 constexpr char kModel[] = "T-Display-P4-Air";
 #else
 constexpr char kModel[] = "T-Display-P4";

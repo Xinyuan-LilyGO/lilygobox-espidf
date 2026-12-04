@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "sdkconfig.h"
+
 #include "ui/haptic_feedback.h"
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
@@ -14,6 +16,16 @@
 namespace lilygo_box::ui {
 namespace {
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kPanelMinWidth = 64;
+constexpr int kPanelMaxWidth = 72;
+constexpr int kPanelMinHeight = 180;
+constexpr int kPanelMaxHeight = 220;
+constexpr int kPanelCornerRadius = 18;
+constexpr int kSliderCornerRadius = kPanelCornerRadius + 1;
+constexpr int kIconLabelHeight = 44;
+constexpr int kPanelMinimumTop = 72;
+#else
 constexpr int kPanelMinWidth = 94;
 constexpr int kPanelMaxWidth = 112;
 constexpr int kPanelMinHeight = 290;
@@ -22,6 +34,7 @@ constexpr int kPanelCornerRadius = 28;
 constexpr int kSliderCornerRadius = kPanelCornerRadius + 1;
 constexpr int kIconLabelHeight = 72;
 constexpr int kPanelMinimumTop = 130;
+#endif
 constexpr uint32_t kSlideInDurationMs = 190;
 constexpr uint32_t kSlideOutDurationMs = 170;
 constexpr uint32_t kAutoHideDelayMs = 1800;
@@ -117,7 +130,13 @@ bool VolumeOverlay::Create(lv_obj_t* parent) {
   }
   lv_obj_add_flag(icon_label_, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_text_font(
-      icon_label_, &lvgl_font_material_symbols_56, LV_PART_MAIN);
+      icon_label_,
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+      &lvgl_font_material_symbols_32,
+#else
+      &lvgl_font_material_symbols_56,
+#endif
+      LV_PART_MAIN);
   lv_obj_set_style_text_align(icon_label_, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
   lv_obj_add_event_cb(icon_label_, IconEventCallback, LV_EVENT_CLICKED, this);
   input_monitor_timer_ =
@@ -156,7 +175,13 @@ void VolumeOverlay::UpdateLayout(int screen_width, int screen_height) {
   panel_height_ =
       std::clamp(screen_height_ * 33 / 100, kPanelMinHeight, kPanelMaxHeight);
   const int edge_margin = std::max(26, screen_width_ / 24);
-  const int top = std::max(kPanelMinimumTop, screen_height_ / 8);
+  int top = std::max(kPanelMinimumTop, screen_height_ / 8);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  if (screen_width_ <= 640 && screen_height_ <= 640) {
+    // 在高 50 像素的状态栏下保留 6 像素间距，避免紧凑屏浮层偏下。
+    top = 56;
+  }
+#endif
   visible_x_ = screen_width_ - panel_width_ - edge_margin;
   hidden_x_ = screen_width_;
 

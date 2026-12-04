@@ -28,10 +28,12 @@
 #include "hal/providers/rtc_provider.h"
 #include "ui/animation/transition_animation.h"
 #include "ui/input/back_navigation_controller.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/input/press_cancel.h"
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/theme/theme_provider.h"
+#include "ui/views/app_view_layout.h"
 #include "ui/views/settings/settings_text_edit_page.h"
 #include "ui/widgets/navigation_drawer.h"
 #include "ui/widgets/prompt/prompt_dialog.h"
@@ -41,9 +43,74 @@
 namespace lilygo_box::ui {
 namespace {
 
+int RadioSize(int regular, int compact) {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  (void)regular;
+  return compact;
+#else
+  (void)compact;
+  return regular;
+#endif
+}
+
+
+// 表单构建沿用原有坐标网格，在创建时统一换算为紧凑布局坐标。
+int RadioFormY(int y) { return RadioSize(y, y * 2 / 3); }
+
 constexpr uint32_t kPrimaryColor = 0x6750A4;
 constexpr uint32_t kPrimaryPressedColor = 0x4F378B;
 constexpr uint32_t kOnPrimaryColor = 0xFFFFFF;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kHeaderTop = 44;
+constexpr int kListTop = 108;
+constexpr int kEmptyStatusGroupOffsetY = -20;
+constexpr int kStatusGroupTopGap = 12;
+constexpr int kRowHeight = 72;
+constexpr int kProfileStatusIndicatorSize = 14;
+constexpr int kAnimationMs = 240;
+constexpr int kDeletePromptSideMargin = 20;
+constexpr int kDeletePromptBottomMargin = 12;
+constexpr int kDeletePromptRadius = 24;
+constexpr int kDeletePromptInnerPadding = 16;
+constexpr int kDeletePromptButtonGap = 12;
+constexpr int kDeletePromptButtonHeight = 48;
+constexpr int kDeletePromptButtonRadius = 16;
+constexpr int kDeletePromptTitleTop = kDeletePromptInnerPadding;
+constexpr int kDeletePromptTitleHeight = 32;
+constexpr int kDeletePromptTitleMessageGap = 6;
+constexpr int kDeletePromptMessageButtonGap = 16;
+constexpr int kProfileNameActionX = 104;
+constexpr int kProfileNameActionRightMargin = 16;
+constexpr int kProfileNameActionHeight = 40;
+constexpr int kProfileNameActionHorizontalPadding = 8;
+constexpr int kDefaultSpreadingFactorIndex = 7;
+constexpr int kNavigationTitleTop = 48;
+constexpr int kNavigationBodyTop = 96;
+constexpr int kAddPageHeaderHeight = kNavigationBodyTop;
+constexpr int kAddPageActionHeight = 72;
+constexpr int kAddKeyboardHeightPercent = 53;
+constexpr int kAddKeyboardTopGap = 8;
+constexpr int kAddInputHeight = 46;
+constexpr int kAddProfileNameSectionHeight = 126;
+// 聊天时间线首尾与相邻区域保持一致的视觉间距。
+constexpr int kChatTimelineInset = 10;
+// 从底部离开该距离后显示“回到最新消息”按钮。
+constexpr int kChatJumpRevealDistance = 24;
+// 允许滚动回弹产生少量误差，避免按钮在底部反复闪烁。
+constexpr int kChatBottomTolerance = 8;
+constexpr int kChatJumpButtonSize = 44;
+constexpr int kChatJumpButtonRightMargin = 16;
+constexpr int kChatJumpButtonBottomGap = 10;
+constexpr int kChatJumpButtonHiddenOffset = 8;
+constexpr uint32_t kChatJumpAnimationMs = 180;
+constexpr int kChatSignalMetricGap = 10;
+// Font22 英文系统提示的保守字宽估算，避免保存回调同步遍历字体。
+constexpr int kSystemMessageGlyphWidthEstimate = 13;
+constexpr int kAddSwitchRowHeight = 108;
+constexpr int kAddSwitchRowGap = 12;
+constexpr int kProfileSwitchWidth = 60;
+constexpr int kProfileSwitchHeight = 34;
+#else
 constexpr int kHeaderTop = 68;
 constexpr int kListTop = 154;
 constexpr int kEmptyStatusGroupOffsetY = -100;
@@ -93,6 +160,7 @@ constexpr int kAddSwitchRowHeight = 108;
 constexpr int kAddSwitchRowGap = 12;
 constexpr int kProfileSwitchWidth = 78;
 constexpr int kProfileSwitchHeight = 44;
+#endif
 constexpr uint32_t kProfileSwitchAnimationMs = 180;
 constexpr lv_style_selector_t kProfileSwitchCheckedIndicatorSelector =
     static_cast<lv_style_selector_t>(LV_PART_INDICATOR) |
@@ -112,6 +180,16 @@ constexpr char kProfileNameAcceptedChars[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_. ";
 constexpr char kProfileCreatedMessage[] = "Radio profile created";
 constexpr char kSettingsChangedMessage[] = "Settings changed";
+
+bool DismissEncoderKeyboard(const AppViewConfig& config, lv_obj_t* keyboard) {
+  if (!HasEncoderNavigation(config) || keyboard == nullptr ||
+      lv_obj_has_flag(keyboard, LV_OBJ_FLAG_HIDDEN)) return false;
+  auto* input = lv_keyboard_get_textarea(keyboard);
+  HideSharedKeyboard(keyboard);
+  if (input != nullptr) lv_obj_send_event(input, LV_EVENT_CANCEL, nullptr);
+  return true;
+}
+
 
 enum class RadioActivationState {
   kNone,
@@ -660,22 +738,44 @@ const lv_font_t* Font24() {
  * @brief 获取 28 号 Google Sans 字体
  * @return 字体指针
  */
-const lv_font_t* Font28() { return &lvgl_font_google_sans_flex_28; }
+const lv_font_t* Font28() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_google_sans_flex_24;
+#else
+  return &lvgl_font_google_sans_flex_28;
+#endif
+}
 
-const lv_font_t* Font32() { return &lvgl_font_google_sans_flex_32; }
+const lv_font_t* Font32() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_google_sans_flex_24;
+#else
+  return &lvgl_font_google_sans_flex_32;
+#endif
+}
 
 /**
  * @brief 获取 36 号 Google Sans 字体
  * @return 字体指针
  */
-const lv_font_t* Font36() { return &lvgl_font_google_sans_flex_36; }
+const lv_font_t* Font36() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_google_sans_flex_28;
+#else
+  return &lvgl_font_google_sans_flex_36;
+#endif
+}
 
 /**
  * @brief 获取 44 号轮廓图标字体
  * @return 字体指针
  */
 const lv_font_t* OutlineIconFont44() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_material_symbols_32;
+#else
   return &lvgl_font_material_symbols_44;
+#endif
 }
 
 /**
@@ -683,7 +783,11 @@ const lv_font_t* OutlineIconFont44() {
  * @return 字体指针
  */
 const lv_font_t* OutlineIconFont56() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_material_symbols_32;
+#else
   return &lvgl_font_material_symbols_56;
+#endif
 }
 
 /**
@@ -699,7 +803,11 @@ const lv_font_t* FillIconFont32() {
  * @return 字体指针
  */
 const lv_font_t* FillIconFont44() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_material_symbols_32;
+#else
   return &lvgl_font_material_symbols_44;
+#endif
 }
 
 /**
@@ -707,7 +815,11 @@ const lv_font_t* FillIconFont44() {
  * @return 字体指针
  */
 const lv_font_t* FillIconFont56() {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return &lvgl_font_material_symbols_32;
+#else
   return &lvgl_font_material_symbols_56;
+#endif
 }
 
 /**
@@ -1651,9 +1763,9 @@ void DrawUserChatMessage(lv_layer_t* layer, int timeline_x, int timeline_width,
           : 20;
   DrawChatRectangle(layer, bubble_x, row_y, rendered.content_width,
       rendered.content_height, bubble_color, bubble_radius);
-  DrawChatText(layer, message->text, text_color, Font24(), bubble_x + 18,
+  DrawChatText(layer, message->text, text_color, Font24(), bubble_x + RadioSize(18, 12),
       row_y + (rendered.content_height - rendered.text_height) / 2,
-      rendered.content_width - 36, rendered.text_height, LV_TEXT_ALIGN_LEFT,
+      rendered.content_width - RadioSize(36, 24), rendered.text_height, LV_TEXT_ALIGN_LEFT,
       false);
 
   const int status_y = row_y + rendered.status_y;
@@ -1815,7 +1927,7 @@ bool LayoutChatMessage(RadioViewState* state, const RadioChatMessage& message,
     rendered.content_height = text_height + 16;
     rendered.content_x = (state->config.width - rendered.content_width) / 2;
     rendered.text_height = text_height;
-    rendered.height = rendered.content_height + 18;
+    rendered.height = rendered.content_height + RadioSize(18, 10);
     *output = rendered;
     return true;
   }
@@ -1825,21 +1937,21 @@ bool LayoutChatMessage(RadioViewState* state, const RadioChatMessage& message,
       LV_TEXT_FLAG_NONE);
   const int unwrapped_width = static_cast<int>(text_size.x);
   rendered.content_width =
-      std::clamp(unwrapped_width + 36, 90, max_bubble_width);
-  const int label_width = rendered.content_width - 36;
+      std::clamp(unwrapped_width + RadioSize(36, 24), 90, max_bubble_width);
+  const int label_width = rendered.content_width - RadioSize(36, 24);
   if (unwrapped_width > label_width) {
     lv_text_get_size(&text_size, message.text, Font24(), 0, 0, label_width,
         LV_TEXT_FLAG_NONE);
   }
   rendered.text_height = static_cast<int>(text_size.y);
-  rendered.content_height = std::max(rendered.text_height + 28, 64);
+  rendered.content_height = std::max(rendered.text_height + RadioSize(28, 16), RadioSize(64, 44));
   const bool outgoing = message.delivery != RadioChatDeliveryState::kReceived;
   rendered.content_x =
       outgoing ? state->config.width - rendered.content_width - 28 : 28;
   rendered.status_y = rendered.content_height + 8;
   const bool signal_metrics_available = message.rssi_valid || message.snr_valid;
   rendered.height =
-      rendered.status_y + (outgoing || !signal_metrics_available ? 48 : 76);
+      rendered.status_y + (outgoing || !signal_metrics_available ? RadioSize(48, 36) : RadioSize(76, 60));
   *output = rendered;
   return true;
 }
@@ -3199,9 +3311,10 @@ void SetDetailKeyboardVisible(RadioViewState* state, bool visible) {
   const bool programmatic_scroll_was_active = state->chat_programmatic_scroll;
   state->chat_programmatic_scroll = true;
   const int keyboard_height =
-      state->config.height * kAddKeyboardHeightPercent / 100;
+      RadioSize(state->config.height * kAddKeyboardHeightPercent / 100,
+          std::max(212, state->config.height * kAddKeyboardHeightPercent / 100));
   const int offset = keyboard_visible ? keyboard_height : 0;
-  constexpr int composer_height = 88;
+  const int composer_height = UseCompactAppLayout(state->config) ? 56 : 88;
   const int bottom_gap =
       keyboard_visible ? 8 : std::clamp(state->config.height / 32, 16, 40);
   const int composer_top =
@@ -3210,7 +3323,7 @@ void SetDetailKeyboardVisible(RadioViewState* state, bool visible) {
   lv_obj_set_y(state->detail_divider, composer_top - 10);
   if (state->detail_composer_action_button != nullptr) {
     lv_obj_set_y(state->detail_composer_action_button,
-        composer_top + (composer_height - 66) / 2);
+        composer_top + (composer_height - RadioSize(66, 44)) / 2);
   }
   const int32_t chat_height =
       std::max<int32_t>(0, static_cast<int32_t>(composer_top) - 10 -
@@ -3243,6 +3356,11 @@ void SetDetailKeyboardVisible(RadioViewState* state, bool visible) {
 void DetailInputEventCallback(lv_event_t* event) {
   auto* state = static_cast<RadioViewState*>(lv_event_get_user_data(event));
   const lv_event_code_t code = lv_event_get_code(event);
+  if (HasEncoderNavigation(state->config)) {
+    if (code == LV_EVENT_FOCUSED && (state->detail_keyboard == nullptr ||
+        lv_keyboard_get_textarea(state->detail_keyboard) != lv_event_get_target_obj(event))) return;
+    if (code == LV_EVENT_DEFOCUSED) return;
+  }
   if (code == LV_EVENT_FOCUSED || code == LV_EVENT_CLICKED) {
     SetDetailKeyboardVisible(state, true);
   } else if (code == LV_EVENT_READY || code == LV_EVENT_CANCEL ||
@@ -3428,7 +3546,7 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
   }
   const int composer_margin = std::clamp(state->config.width / 16, 16, 48);
   const int composer_width = state->config.width - composer_margin * 2;
-  constexpr int composer_height = 88;
+  const int composer_height = UseCompactAppLayout(state->config) ? 56 : 88;
   const int bottom_gap = std::clamp(state->config.height / 32, 16, 40);
   const int composer_top =
       state->config.height - composer_height - bottom_gap;
@@ -3484,7 +3602,7 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
           : hal::kRadioPayloadCapacity;
   lv_textarea_set_max_length(
       input, static_cast<uint32_t>(std::max<size_t>(1, maximum_payload_size)));
-  lv_obj_set_size(input, composer_width - 96, kAddInputHeight);
+  lv_obj_set_size(input, composer_width - RadioSize(96, 64), kAddInputHeight);
   lv_obj_set_pos(input, 6, (composer_height - kAddInputHeight) / 2);
   lv_textarea_set_placeholder_text(input, "Enter a message to send...");
   lv_obj_set_style_text_font(input, Font22(), LV_PART_MAIN);
@@ -3514,8 +3632,8 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
   }
   lv_obj_add_flag(send, LV_OBJ_FLAG_GESTURE_BUBBLE);
   lv_obj_remove_flag(send, LV_OBJ_FLAG_CLICK_FOCUSABLE);
-  lv_obj_set_size(send, 66, 66);
-  lv_obj_set_pos(send, composer_width - 78, (composer_height - 66) / 2);
+  lv_obj_set_size(send, RadioSize(66, 44), RadioSize(66, 44));
+  lv_obj_set_pos(send, composer_width - RadioSize(78, 52), (composer_height - RadioSize(66, 44)) / 2);
   lv_obj_set_style_radius(send, 33, LV_PART_MAIN);
   lv_obj_set_style_bg_color(send, lv_color_hex(kPrimaryColor), LV_PART_MAIN);
   lv_obj_set_style_bg_color(
@@ -3537,8 +3655,8 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
   }
   lv_obj_add_flag(composer_action, LV_OBJ_FLAG_GESTURE_BUBBLE);
   lv_obj_add_flag(composer_action, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_set_size(composer_action, state->config.width - 96, 66);
-  lv_obj_set_pos(composer_action, 48, composer_top + (composer_height - 66) / 2);
+  lv_obj_set_size(composer_action, state->config.width - 96, RadioSize(66, 44));
+  lv_obj_set_pos(composer_action, 48, composer_top + (composer_height - RadioSize(66, 44)) / 2);
   lv_obj_set_style_radius(composer_action, 33, LV_PART_MAIN);
   lv_obj_set_style_bg_color(
       composer_action, lv_color_hex(kPrimaryColor), LV_PART_MAIN);
@@ -3566,7 +3684,8 @@ bool CreateChatComposer(lv_obj_t* page, RadioViewState* state) {
   SharedKeyboardConfig keyboard_config;
   keyboard_config.width = state->config.width;
   keyboard_config.height =
-      state->config.height * kAddKeyboardHeightPercent / 100;
+      RadioSize(state->config.height * kAddKeyboardHeightPercent / 100,
+          std::max(212, state->config.height * kAddKeyboardHeightPercent / 100));
   state->detail_keyboard = CreateSharedKeyboard(page, keyboard_config);
   if (state->detail_keyboard == nullptr ||
       !AttachSharedKeyboardToTextArea(state->detail_keyboard, input, nullptr)) {
@@ -3638,8 +3757,8 @@ bool ShowModuleDetail(RadioViewState* state, size_t index) {
   }
   lv_obj_remove_style_all(back);
   lv_obj_add_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
-  lv_obj_set_size(back, 62, 62);
-  lv_obj_set_pos(back, 18, 66);
+  lv_obj_set_size(back, RadioSize(62, 44), RadioSize(62, 44));
+  lv_obj_set_pos(back, 18, UseCompactAppLayout(state->config) ? 40 : 66);
   lv_obj_add_event_cb(
       back, DetailBackClickedEventCallback, LV_EVENT_CLICKED, state);
   ApplyCircularIconButtonFeedback(back);
@@ -3651,8 +3770,8 @@ bool ShowModuleDetail(RadioViewState* state, size_t index) {
   lv_obj_t* avatar = lv_obj_create(page);
   if (avatar != nullptr) {
     lv_obj_remove_flag(avatar, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(avatar, 60, 60);
-    lv_obj_set_pos(avatar, 92, 67);
+    lv_obj_set_size(avatar, RadioSize(60, 44), RadioSize(60, 44));
+    lv_obj_set_pos(avatar, RadioSize(92, 72), UseCompactAppLayout(state->config) ? 44 : 67);
     lv_obj_set_style_radius(avatar, 30, LV_PART_MAIN);
     lv_obj_set_style_bg_color(avatar, lv_color_hex(item.color), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(avatar, LV_OPA_COVER, LV_PART_MAIN);
@@ -3666,8 +3785,9 @@ bool ShowModuleDetail(RadioViewState* state, size_t index) {
   lv_obj_t* header_action = lv_button_create(page);
   if (header_action != nullptr) {
     lv_obj_remove_style_all(header_action);
-    lv_obj_set_size(header_action, state->config.width - 90, 76);
-    lv_obj_set_pos(header_action, 88, 60);
+    lv_obj_set_size(header_action, state->config.width - 90,
+        UseCompactAppLayout(state->config) ? 64 : 76);
+    lv_obj_set_pos(header_action, 88, UseCompactAppLayout(state->config) ? 44 : 60);
     lv_obj_set_style_bg_opa(header_action, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_add_event_cb(header_action, DetailHeaderClickedEventCallback,
         LV_EVENT_CLICKED, state);
@@ -3679,22 +3799,27 @@ bool ShowModuleDetail(RadioViewState* state, size_t index) {
     state->detail_title_label = title;
     lv_obj_set_width(title, state->config.width - 190);
     lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(title, 170, 72);
+    lv_obj_set_pos(title, RadioSize(170, 132), UseCompactAppLayout(state->config) ? 48 : 72);
   }
   const char* status_text = ProfileStatusText(state, index);
   lv_obj_t* status =
       CreateLabel(page, status_text, ProfileStatusColor(status_text), Font22());
   if (status != nullptr) {
     state->detail_status_label = status;
-    lv_obj_set_pos(status, 170, 108);
+    lv_obj_set_pos(status, RadioSize(170, 132), UseCompactAppLayout(state->config) ? 76 : 108);
+    if (UseCompactAppLayout(state->config)) {
+      lv_obj_set_width(status, state->config.width - 190);
+      lv_label_set_long_mode(status, LV_LABEL_LONG_DOT);
+    }
   }
 
-  constexpr int composer_height = 88;
+  const int composer_height = UseCompactAppLayout(state->config) ? 56 : 88;
   const int bottom_gap = std::clamp(state->config.height / 32, 16, 40);
   const int composer_top =
       state->config.height - composer_height - bottom_gap;
-  const int chat_top = 146;
-  lv_obj_t* chat_body = lv_obj_create(page);
+  const int chat_top = UseCompactAppLayout(state->config) ? 108 : 146;
+  lv_obj_t* chat_body = HasEncoderNavigation(state->config)
+      ? CreateEncoderNavigationScrollArea(page) : lv_obj_create(page);
   if (chat_body == nullptr) {
     lv_obj_delete(page);
     state->detail_page = nullptr;
@@ -3759,8 +3884,13 @@ bool ShowModuleDetail(RadioViewState* state, size_t index) {
   StartSlideLeftWindowTransition(
       page, state->config.width, kAnimationMs, nullptr, nullptr);
   state->detail_opening = false;
-  if (!RegisterBackNavigationHandler(
-          page, [state]() { CloseModuleDetail(state); })) {
+  if (!RegisterConditionalBackNavigationHandler(
+          page, [state]() {
+            if (!DismissEncoderKeyboard(state->config, state->detail_keyboard)) {
+              CloseModuleDetail(state);
+            }
+            return true;
+          })) {
     CloseModuleDetail(state);
     return false;
   }
@@ -3880,8 +4010,8 @@ bool CreateRadioSettingsHeader(lv_obj_t* page, RadioViewState* state) {
   lv_obj_remove_flag(back, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_remove_flag(back, LV_OBJ_FLAG_PRESS_LOCK);
   lv_obj_add_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
-  lv_obj_set_size(back, 62, 62);
-  lv_obj_set_pos(back, 18, 66);
+  lv_obj_set_size(back, RadioSize(62, 44), RadioSize(62, 44));
+  lv_obj_set_pos(back, 18, UseCompactAppLayout(state->config) ? 40 : 66);
   lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, LV_STATE_PRESSED);
   lv_obj_add_event_cb(
@@ -3900,7 +4030,7 @@ bool CreateRadioSettingsHeader(lv_obj_t* page, RadioViewState* state) {
   }
   lv_obj_set_width(title, state->config.width);
   lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, kNavigationTitleTop);
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, UseCompactAppLayout(state->config) ? 48 : kNavigationTitleTop);
   return true;
 }
 
@@ -3916,8 +4046,8 @@ bool CreateRadioStorageSettingRow(lv_obj_t* page, RadioViewState* state) {
     return false;
   }
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_size(row, state->config.width, 120);
-  lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 210);
+  lv_obj_set_size(row, state->config.width, RadioSize(120, 76));
+  lv_obj_align(row, LV_ALIGN_TOP_MID, 0, RadioSize(210, 132));
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
   lv_obj_set_style_radius(row, 0, LV_PART_MAIN);
@@ -3925,7 +4055,7 @@ bool CreateRadioStorageSettingRow(lv_obj_t* page, RadioViewState* state) {
   lv_obj_t* title = CreateLabel(
       row, "Storage folder", theme::ActiveThemeColors().on_surface, Font28());
   if (title != nullptr) {
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 34, 23);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 34, RadioSize(23, 8));
   }
   char path[192] = {};
   if (!app::GetRadioChatRepository().GetStorageDirectory(path, sizeof(path))) {
@@ -3938,7 +4068,7 @@ bool CreateRadioStorageSettingRow(lv_obj_t* page, RadioViewState* state) {
   }
   lv_obj_set_width(subtitle, state->config.width - 68);
   lv_label_set_long_mode(subtitle, LV_LABEL_LONG_SCROLL_CIRCULAR);
-  lv_obj_align(subtitle, LV_ALIGN_TOP_LEFT, 34, 65);
+  lv_obj_align(subtitle, LV_ALIGN_TOP_LEFT, 34, RadioSize(65, 40));
   return title != nullptr;
 }
 
@@ -3978,7 +4108,7 @@ bool ShowRadioSettingsPage(RadioViewState* state) {
   }
   lv_obj_t* section = CreateLabel(page, "STORAGE", kPrimaryColor, Font22());
   if (section != nullptr) {
-    lv_obj_align(section, LV_ALIGN_TOP_LEFT, 28, 164);
+    lv_obj_align(section, LV_ALIGN_TOP_LEFT, 28, RadioSize(164, 104));
   }
   if (section == nullptr || !CreateRadioStorageSettingRow(page, state)) {
     lv_obj_delete(page);
@@ -4101,8 +4231,8 @@ bool CreateModuleAvatar(lv_obj_t* row, const RadioModuleItem& item,
     return false;
   }
   lv_obj_remove_flag(avatar, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_size(avatar, 68, 68);
-  lv_obj_align(avatar, LV_ALIGN_LEFT_MID, 30, 0);
+  lv_obj_set_size(avatar, RadioSize(68, 48), RadioSize(68, 48));
+  lv_obj_align(avatar, LV_ALIGN_LEFT_MID, RadioSize(30, 18), 0);
   lv_obj_set_style_radius(avatar, 34, LV_PART_MAIN);
   lv_obj_set_style_bg_color(avatar, lv_color_hex(item.color), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(avatar, LV_OPA_COVER, LV_PART_MAIN);
@@ -4120,7 +4250,7 @@ bool CreateModuleAvatar(lv_obj_t* row, const RadioModuleItem& item,
     }
     lv_obj_remove_flag(selection, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(selection, 30, 30);
-    lv_obj_align(selection, LV_ALIGN_LEFT_MID, 80, 25);
+    lv_obj_align(selection, LV_ALIGN_LEFT_MID, RadioSize(80, 52), RadioSize(25, 16));
     lv_obj_set_style_radius(selection, 15, LV_PART_MAIN);
     lv_obj_set_style_bg_color(selection,
         lv_color_hex(theme::ActiveThemeColors().success), LV_PART_MAIN);
@@ -4179,12 +4309,12 @@ bool CreateModuleRow(lv_obj_t* parent, const RadioModuleItem& item,
   if (title != nullptr) {
     lv_obj_set_size(title, width - 250, 34);
     lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 120, 18);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, RadioSize(120, 84), RadioSize(18, 6));
   }
   lv_obj_t* time = CreateLabel(
       row, item.time, theme::ActiveThemeColors().on_surface_variant, Font22());
   if (time != nullptr) {
-    lv_obj_align(time, LV_ALIGN_TOP_RIGHT, -28, 20);
+    lv_obj_align(time, LV_ALIGN_TOP_RIGHT, -28, RadioSize(20, 6));
   }
   if (item.unread_count > 0) {
     char unread_text[12] = {};
@@ -4200,7 +4330,7 @@ bool CreateModuleRow(lv_obj_t* parent, const RadioModuleItem& item,
       }
       lv_obj_remove_flag(unread, LV_OBJ_FLAG_SCROLLABLE);
       lv_obj_set_size(unread, unread_width, 32);
-      lv_obj_align(unread, LV_ALIGN_TOP_RIGHT, -28, 54);
+      lv_obj_align(unread, LV_ALIGN_TOP_RIGHT, -28, RadioSize(54, 34));
       lv_obj_set_style_radius(unread, 16, LV_PART_MAIN);
       lv_obj_set_style_bg_color(
           unread, lv_color_hex(theme::FixedColors().error), LV_PART_MAIN);
@@ -4220,7 +4350,7 @@ bool CreateModuleRow(lv_obj_t* parent, const RadioModuleItem& item,
     if (message != nullptr) {
       lv_obj_set_size(message, width - (item.unread_count > 0 ? 230 : 174), 30);
       lv_label_set_long_mode(message, LV_LABEL_LONG_DOT);
-      lv_obj_align(message, LV_ALIGN_TOP_LEFT, 120, 57);
+      lv_obj_align(message, LV_ALIGN_TOP_LEFT, RadioSize(120, 84), RadioSize(57, 36));
     }
   }
   lv_obj_t* divider = lv_obj_create(row);
@@ -4256,6 +4386,10 @@ void EmptyAddProfileClickedEventCallback(lv_event_t* event) {
  */
 void PositionRadioPromptStatus(lv_obj_t* group, const RadioViewState* state) {
   if (group == nullptr || state == nullptr || state->module_list == nullptr) {
+    return;
+  }
+  if (UseCompactAppLayout(state->config)) {
+    lv_obj_set_pos(group, 0, 8);
     return;
   }
   if (state->config.height > state->config.width) {
@@ -4296,6 +4430,7 @@ bool CreateEmptyRadioContent(RadioViewState* state) {
   config.button_text_color = kOnPrimaryColor;
   config.button_callback = EmptyAddProfileClickedEventCallback;
   config.button_user_data = state;
+  CompactAppPrompt(state->config, config);
   lv_obj_t* group = CreatePromptStatus(state->module_list, config);
   if (group == nullptr) {
     return false;
@@ -4518,7 +4653,11 @@ bool ShowProfileNameEditPage(RadioViewState* state) {
   config.save_callback = SaveProfileNameEdit;
   config.validation_callback = ValidateProfileNameEdit;
   config.callback_context = state;
-  return ShowSettingsTextEditPage(&state->profile_name_edit, config);
+  if (!ShowSettingsTextEditPage(&state->profile_name_edit, config)) return false;
+  if (UseCompactAppLayout(state->config)) {
+    lv_obj_set_y(state->profile_name_edit.text_area, 142);
+  }
+  return true;
 }
 
 /**
@@ -4727,7 +4866,7 @@ bool CreateProfileSettingsSection(lv_obj_t* parent, const char* text, int y) {
   if (label == nullptr) {
     return false;
   }
-  lv_obj_set_pos(label, 28, y);
+  lv_obj_set_pos(label, 28, RadioFormY(y));
   return true;
 }
 
@@ -4758,8 +4897,8 @@ lv_obj_t* CreateProfileSettingsRow(lv_obj_t* parent, RadioViewState* state,
   lv_obj_remove_style_all(row);
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-  lv_obj_set_size(row, state->config.width, height);
-  lv_obj_set_pos(row, 0, y);
+  lv_obj_set_size(row, state->config.width, RadioSize(height, height * 2 / 3));
+  lv_obj_set_pos(row, 0, RadioFormY(y));
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_bg_color(row,
       lv_color_hex(theme::ActiveThemeColors().state_layer), LV_STATE_PRESSED);
@@ -4787,10 +4926,10 @@ lv_obj_t* CreateProfileSettingsRow(lv_obj_t* parent, RadioViewState* state,
   }
   lv_obj_set_width(title_label, state->config.width - 166);
   lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
-  lv_obj_align(title_label, LV_ALIGN_TOP_LEFT, 34, 23 + text_y_offset);
+  lv_obj_align(title_label, LV_ALIGN_TOP_LEFT, 34, RadioSize(23, 8) + text_y_offset);
   lv_obj_set_width(subtitle_label, state->config.width - 166);
   lv_label_set_long_mode(subtitle_label, LV_LABEL_LONG_DOT);
-  lv_obj_align(subtitle_label, LV_ALIGN_TOP_LEFT, 34, 65 + text_y_offset);
+  lv_obj_align(subtitle_label, LV_ALIGN_TOP_LEFT, 34, RadioSize(65, 40) + text_y_offset);
   if (show_chevron) {
     lv_obj_t* chevron = CreateLabel(row, icon::kChevronRight,
         theme::ActiveThemeColors().on_surface_variant, OutlineIconFont44());
@@ -4837,8 +4976,8 @@ bool CreateProfileDeleteRow(lv_obj_t* parent, RadioViewState* state, int y) {
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-  lv_obj_set_size(row, state->config.width, 108);
-  lv_obj_set_pos(row, 0, y);
+  lv_obj_set_size(row, state->config.width, RadioSize(108, 64));
+  lv_obj_set_pos(row, 0, RadioFormY(y));
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_bg_color(row,
       lv_color_hex(theme::ActiveThemeColors().state_layer), LV_STATE_PRESSED);
@@ -4888,7 +5027,7 @@ bool CreateProfileActionDivider(
   lv_obj_remove_flag(divider, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_remove_flag(divider, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_size(divider, state->config.width - 2 * kSidePadding, 1);
-  lv_obj_set_pos(divider, kSidePadding, y);
+  lv_obj_set_pos(divider, kSidePadding, RadioFormY(y));
   lv_obj_set_style_bg_color(divider,
       lv_color_hex(theme::ActiveThemeColors().outline_variant), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(divider, LV_OPA_COVER, LV_PART_MAIN);
@@ -4942,8 +5081,8 @@ bool ShowProfileSettingsPage(RadioViewState* state, size_t index) {
   lv_obj_remove_flag(back, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_remove_flag(back, LV_OBJ_FLAG_PRESS_LOCK);
   lv_obj_add_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
-  lv_obj_set_size(back, 62, 62);
-  lv_obj_set_pos(back, 18, 66);
+  lv_obj_set_size(back, RadioSize(62, 44), RadioSize(62, 44));
+  lv_obj_set_pos(back, 18, UseCompactAppLayout(state->config) ? 40 : 66);
   lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, LV_STATE_PRESSED);
   lv_obj_add_event_cb(
@@ -4961,7 +5100,7 @@ bool ShowProfileSettingsPage(RadioViewState* state, size_t index) {
   lv_obj_align(back_icon, LV_ALIGN_CENTER, -4, 0);
   lv_obj_set_width(page_title, state->config.width);
   lv_obj_set_style_text_align(page_title, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-  lv_obj_align(page_title, LV_ALIGN_TOP_MID, 0, kNavigationTitleTop);
+  lv_obj_align(page_title, LV_ALIGN_TOP_MID, 0, UseCompactAppLayout(state->config) ? 48 : kNavigationTitleTop);
 
   lv_obj_t* body = lv_obj_create(page);
   if (body == nullptr) {
@@ -4969,9 +5108,9 @@ bool ShowProfileSettingsPage(RadioViewState* state, size_t index) {
     lv_obj_delete(page);
     return false;
   }
-  lv_obj_set_pos(body, 0, kNavigationBodyTop);
+  lv_obj_set_pos(body, 0, UseCompactAppLayout(state->config) ? 96 : kNavigationBodyTop);
   lv_obj_set_size(
-      body, state->config.width, state->config.height - kNavigationBodyTop);
+      body, state->config.width, state->config.height - (UseCompactAppLayout(state->config) ? 96 : kNavigationBodyTop));
   lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(body, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(body, 0, LV_PART_MAIN);
@@ -4987,8 +5126,8 @@ bool ShowProfileSettingsPage(RadioViewState* state, size_t index) {
     return false;
   }
   lv_obj_remove_flag(avatar, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_size(avatar, 112, 112);
-  lv_obj_set_pos(avatar, 34, 18);
+  lv_obj_set_size(avatar, RadioSize(112, 64), RadioSize(112, 64));
+  lv_obj_set_pos(avatar, RadioSize(34, 24), RadioSize(18, 8));
   lv_obj_set_style_radius(avatar, 56, LV_PART_MAIN);
   lv_obj_set_style_bg_color(avatar, lv_color_hex(item.color), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(avatar, LV_OPA_COVER, LV_PART_MAIN);
@@ -5008,7 +5147,7 @@ bool ShowProfileSettingsPage(RadioViewState* state, size_t index) {
   lv_obj_set_size(name_action,
       state->config.width - kProfileNameActionX - kProfileNameActionRightMargin,
       kProfileNameActionHeight);
-  lv_obj_set_pos(name_action, kProfileNameActionX, 30);
+  lv_obj_set_pos(name_action, kProfileNameActionX, RadioSize(30, 6));
   lv_obj_set_style_bg_opa(name_action, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_bg_color(name_action,
       lv_color_hex(theme::ActiveThemeColors().state_layer), LV_STATE_PRESSED);
@@ -5038,7 +5177,7 @@ bool ShowProfileSettingsPage(RadioViewState* state, size_t index) {
   }
   lv_obj_center(state->profile_settings_chip_label);
   UpdateProfileSettingsNameLayout(state);
-  lv_obj_set_pos(state->profile_settings_header_status_label, 170, 94);
+  lv_obj_set_pos(state->profile_settings_header_status_label, RadioSize(170, 112), RadioSize(94, 52));
 
   if (!CreateProfileSettingsSection(body, "Radio PROFILE", 164)) {
     ResetProfileSettingsReferences(state);
@@ -5361,16 +5500,21 @@ bool RenderHeader(RadioViewState* state) {
       lv_obj_remove_flag(state->add_button, LV_OBJ_FLAG_HIDDEN);
     }
   }
+  const bool compact = UseCompactAppLayout(state->config);
+  const int icon_btn_size = compact ? 48 : 72;
+  const int title_x = compact ? 78 : 104;
   if (!state->selection_mode) {
-    lv_obj_t* menu = CreateHeaderIconButton(state->header_area, icon::kMenu, 20,
-        72, &lvgl_font_material_symbols_56, MenuClickedEventCallback,
-        state);
+    lv_obj_t* menu = CreateHeaderIconButton(state->header_area, icon::kMenu,
+        compact ? 16 : 20, icon_btn_size,
+        compact ? &lvgl_font_material_symbols_32
+                : &lvgl_font_material_symbols_56,
+        MenuClickedEventCallback, state);
     lv_obj_t* title = CreateLabel(state->header_area, "Radio",
-        theme::ActiveThemeColors().on_surface, Font36());
+        theme::ActiveThemeColors().on_surface, compact ? Font28() : Font36());
     if (menu == nullptr || title == nullptr) {
       return false;
     }
-    lv_obj_set_pos(title, 104, 2);
+    lv_obj_set_pos(title, title_x, compact ? 0 : 2);
     char summary_text[48] = {};
     if (state->module_count >= kRadioModuleCapacity) {
       std::snprintf(summary_text, sizeof(summary_text),
@@ -5381,16 +5525,19 @@ bool RenderHeader(RadioViewState* state) {
           static_cast<unsigned>(state->module_count));
     }
     lv_obj_t* summary_label = CreateLabel(state->header_area, summary_text,
-        theme::ActiveThemeColors().on_surface_variant, Font24());
+        theme::ActiveThemeColors().on_surface_variant,
+        compact ? Font22() : Font24());
     if (summary_label != nullptr) {
-      lv_obj_set_pos(summary_label, 104, 44);
+      lv_obj_set_pos(summary_label, title_x, compact ? 30 : 44);
     }
     return true;
   }
 
   const size_t selected_count = SelectedModuleCount(state);
   lv_obj_t* close = CreateHeaderIconButton(state->header_area, icon::kClose, 14,
-      64, OutlineIconFont44(), SelectionCloseClickedEventCallback, state);
+      compact ? 48 : 64,
+      compact ? &lvgl_font_material_symbols_32 : OutlineIconFont44(),
+      SelectionCloseClickedEventCallback, state);
   if (close == nullptr) {
     return false;
   }
@@ -5407,13 +5554,15 @@ bool RenderHeader(RadioViewState* state) {
   std::snprintf(count_text, sizeof(count_text), "%u",
       static_cast<unsigned>(selected_count));
   lv_obj_t* count = CreateLabel(state->header_area, count_text,
-      theme::ActiveThemeColors().on_surface, Font36());
+      theme::ActiveThemeColors().on_surface, compact ? Font28() : Font36());
   if (count != nullptr) {
-    lv_obj_set_pos(count, 102, 10);
+    lv_obj_set_pos(count, compact ? 78 : 102, compact ? 6 : 10);
   }
   const int right = state->config.width;
-  CreateHeaderIconButton(state->header_area, icon::kDelete, right - 74, 64,
-      FillIconFont44(), SelectionDeleteClickedEventCallback, state);
+  CreateHeaderIconButton(state->header_area, icon::kDelete,
+      right - (compact ? 58 : 74), compact ? 48 : 64,
+      compact ? &lvgl_font_material_symbols_32 : FillIconFont44(),
+      SelectionDeleteClickedEventCallback, state);
   return true;
 }
 
@@ -5425,7 +5574,7 @@ bool CreateHeader(lv_obj_t* parent, RadioViewState* state) {
   state->header_area = area;
   lv_obj_remove_flag(area, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_size(area, state->config.width, 82);
-  lv_obj_set_pos(area, 0, kHeaderTop - 2);
+  lv_obj_set_pos(area, 0, UseCompactAppLayout(state->config) ? 42 : kHeaderTop - 2);
   lv_obj_set_style_bg_opa(area, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(area, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(area, 0, LV_PART_MAIN);
@@ -5705,7 +5854,7 @@ void UpdateAddBandwidthOptionLayout(RadioViewState* state) {
     const size_t row = visible_index / column_count;
     lv_obj_set_pos(button,
         kOptionLeft + static_cast<int>(column) * (option_width + kOptionGap),
-        first_row_y + static_cast<int>(row) * 70);
+        first_row_y + static_cast<int>(row) * RadioSize(70, 46));
     lv_obj_set_width(button, option_width);
     ++visible_index;
   }
@@ -6015,11 +6164,13 @@ void SetAddKeyboardVisible(
   const bool input_active = visible;
   const bool keyboard_visible = input_active && ShouldShowSharedKeyboard();
   const int normal_height =
-      state->config.height - kAddPageHeaderHeight - kAddPageActionHeight;
+      state->config.height - (UseCompactAppLayout(state->config) ? 96 : kAddPageHeaderHeight) -
+      (UseCompactAppLayout(state->config) ? 72 : kAddPageActionHeight);
   if (!keyboard_visible) {
     if (!input_active) {
       HideSharedKeyboard(state->add_keyboard);
     }
+    lv_obj_remove_flag(state->add_action_area, LV_OBJ_FLAG_HIDDEN);
     lv_obj_align(state->add_action_area, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_height(state->add_body, normal_height);
     lv_obj_update_layout(state->add_body);
@@ -6027,13 +6178,17 @@ void SetAddKeyboardVisible(
   }
 
   const int keyboard_height =
-      state->config.height * kAddKeyboardHeightPercent / 100;
+      RadioSize(state->config.height * kAddKeyboardHeightPercent / 100,
+          std::max(212, state->config.height * kAddKeyboardHeightPercent / 100));
   const int visible_height = state->config.height - keyboard_height -
-                             kAddPageHeaderHeight - kAddPageActionHeight -
+                             (UseCompactAppLayout(state->config) ? 96 : kAddPageHeaderHeight) -
+                             (UseCompactAppLayout(state->config) ? 0 : kAddPageActionHeight) -
                              kAddKeyboardTopGap;
   if (visible_height <= 0 || input == nullptr) {
     return;
   }
+  if (UseCompactAppLayout(state->config))
+    lv_obj_add_flag(state->add_action_area, LV_OBJ_FLAG_HIDDEN);
   lv_obj_align(state->add_action_area, LV_ALIGN_BOTTOM_MID, 0,
       -keyboard_height - kAddKeyboardTopGap);
   lv_obj_set_height(state->add_body, visible_height);
@@ -6087,6 +6242,11 @@ bool IsFrequencyInputPrecisionValid(const char* text) {
 void AddInputEventCallback(lv_event_t* event) {
   auto* state = static_cast<RadioViewState*>(lv_event_get_user_data(event));
   const lv_event_code_t code = lv_event_get_code(event);
+  if (HasEncoderNavigation(state->config)) {
+    if (code == LV_EVENT_FOCUSED && (state->add_keyboard == nullptr ||
+        lv_keyboard_get_textarea(state->add_keyboard) != lv_event_get_target_obj(event))) return;
+    if (code == LV_EVENT_DEFOCUSED) return;
+  }
   lv_obj_t* target = lv_event_get_target_obj(event);
   if (code == LV_EVENT_INSERT && state != nullptr &&
       target == state->add_frequency_input) {
@@ -6497,7 +6657,7 @@ bool CreateAddParameterTitle(lv_obj_t* parent, const char* text, int y) {
   if (label == nullptr) {
     return false;
   }
-  lv_obj_set_pos(label, 28, y);
+  lv_obj_set_pos(label, 28, RadioFormY(y));
   return true;
 }
 
@@ -6523,8 +6683,9 @@ lv_obj_t* CreateAddOptionButton(lv_obj_t* parent, RadioViewState* state,
   }
   lv_obj_remove_flag(button, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(button, LV_OBJ_FLAG_GESTURE_BUBBLE);
+  height = RadioSize(height, std::min(height, 44));
   lv_obj_set_size(button, width, height);
-  lv_obj_set_pos(button, x, y);
+  lv_obj_set_pos(button, x, RadioFormY(y));
   lv_obj_set_style_radius(button, height / 2, LV_PART_MAIN);
   lv_obj_set_style_bg_color(button,
       lv_color_hex(theme::ActiveThemeColors().surface_container), LV_PART_MAIN);
@@ -6553,6 +6714,11 @@ lv_obj_t* CreateAddOptionButton(lv_obj_t* parent, RadioViewState* state,
     lv_obj_delete(button);
     return nullptr;
   }
+  if (UseCompactAppLayout(state->config)) {
+    lv_obj_set_width(label, std::max(1, width - 12));
+    lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+  }
   lv_obj_center(label);
   return button;
 }
@@ -6579,7 +6745,7 @@ lv_obj_t* CreateAddTextArea(lv_obj_t* parent, RadioViewState* state,
   lv_textarea_set_one_line(input, true);
   lv_obj_set_scrollbar_mode(input, LV_SCROLLBAR_MODE_OFF);
   lv_obj_set_size(input, state->config.width - 56, kAddInputHeight);
-  lv_obj_set_pos(input, 28, y);
+  lv_obj_set_pos(input, 28, RadioFormY(y));
   lv_textarea_set_max_length(input, max_length);
   lv_textarea_set_placeholder_text(input, placeholder);
   lv_textarea_set_text(input, text);
@@ -6639,7 +6805,7 @@ bool CreateAddHexPrefix(
   }
   lv_obj_remove_flag(prefix, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_size(prefix, kPrefixWidth, kAddInputHeight);
-  lv_obj_set_pos(prefix, kSideMargin, y);
+  lv_obj_set_pos(prefix, kSideMargin, RadioFormY(y));
   lv_obj_set_style_bg_color(prefix,
       lv_color_hex(theme::ActiveThemeColors().surface_container_high),
       LV_PART_MAIN);
@@ -6665,8 +6831,8 @@ lv_obj_t* CreateAddSwitchRow(lv_obj_t* parent, RadioViewState* state,
   }
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-  lv_obj_set_size(row, state->config.width - 56, kAddSwitchRowHeight);
-  lv_obj_set_pos(row, 28, y);
+  lv_obj_set_size(row, state->config.width - 56, RadioSize(kAddSwitchRowHeight, 76));
+  lv_obj_set_pos(row, 28, RadioFormY(y));
   lv_obj_set_style_bg_color(row,
       lv_color_hex(theme::ActiveThemeColors().surface_container_low),
       LV_PART_MAIN);
@@ -6688,7 +6854,7 @@ lv_obj_t* CreateAddSwitchRow(lv_obj_t* parent, RadioViewState* state,
   constexpr int kSubtitleHeight = 30;
   constexpr int kTextGap = 6;
   const int text_top =
-      (kAddSwitchRowHeight - kTitleHeight - kTextGap - kSubtitleHeight) / 2;
+      (RadioSize(kAddSwitchRowHeight, 76) - kTitleHeight - kTextGap - kSubtitleHeight) / 2;
   lv_obj_set_size(title_label, state->config.width - 190, kTitleHeight);
   lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
   lv_obj_set_pos(title_label, 20, text_top);
@@ -6789,24 +6955,30 @@ void SetAutoSendKeyboardVisible(
   const bool input_active = visible;
   const bool keyboard_visible = input_active && ShouldShowSharedKeyboard();
   const int normal_height =
-      state->config.height - kAddPageHeaderHeight - kAddPageActionHeight;
+      state->config.height - (UseCompactAppLayout(state->config) ? 96 : kAddPageHeaderHeight) -
+      (UseCompactAppLayout(state->config) ? 72 : kAddPageActionHeight);
   if (!keyboard_visible) {
     if (!input_active) {
       HideSharedKeyboard(state->auto_send_keyboard);
     }
+    lv_obj_remove_flag(state->auto_send_action_area, LV_OBJ_FLAG_HIDDEN);
     lv_obj_align(state->auto_send_action_area, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_height(state->auto_send_body, normal_height);
     lv_obj_update_layout(state->auto_send_body);
     return;
   }
   const int keyboard_height =
-      state->config.height * kAddKeyboardHeightPercent / 100;
+      RadioSize(state->config.height * kAddKeyboardHeightPercent / 100,
+          std::max(212, state->config.height * kAddKeyboardHeightPercent / 100));
   const int visible_height = state->config.height - keyboard_height -
-                             kAddPageHeaderHeight - kAddPageActionHeight -
+                             (UseCompactAppLayout(state->config) ? 96 : kAddPageHeaderHeight) -
+                             (UseCompactAppLayout(state->config) ? 0 : kAddPageActionHeight) -
                              kAddKeyboardTopGap;
   if (input == nullptr || visible_height <= 0) {
     return;
   }
+  if (UseCompactAppLayout(state->config))
+    lv_obj_add_flag(state->auto_send_action_area, LV_OBJ_FLAG_HIDDEN);
   lv_obj_align(state->auto_send_action_area, LV_ALIGN_BOTTOM_MID, 0,
       -keyboard_height - kAddKeyboardTopGap);
   lv_obj_set_height(state->auto_send_body, visible_height);
@@ -6825,6 +6997,11 @@ void SetAutoSendKeyboardVisible(
 void AutoSendInputEventCallback(lv_event_t* event) {
   auto* state = static_cast<RadioViewState*>(lv_event_get_user_data(event));
   const lv_event_code_t code = lv_event_get_code(event);
+  if (HasEncoderNavigation(state->config)) {
+    if (code == LV_EVENT_FOCUSED && (state->auto_send_keyboard == nullptr ||
+        lv_keyboard_get_textarea(state->auto_send_keyboard) != lv_event_get_target_obj(event))) return;
+    if (code == LV_EVENT_DEFOCUSED) return;
+  }
   if (code == LV_EVENT_FOCUSED) {
     SetAutoSendKeyboardVisible(state, lv_event_get_target_obj(event), true);
   } else if (code == LV_EVENT_CLICKED && state != nullptr &&
@@ -6871,7 +7048,7 @@ lv_obj_t* CreateAutoSendTextArea(lv_obj_t* parent, RadioViewState* state,
   lv_textarea_set_one_line(input, true);
   lv_obj_set_scrollbar_mode(input, LV_SCROLLBAR_MODE_OFF);
   lv_obj_set_size(input, state->config.width - 56, kAddInputHeight);
-  lv_obj_set_pos(input, 28, y);
+  lv_obj_set_pos(input, 28, RadioFormY(y));
   lv_textarea_set_max_length(input, max_length);
   lv_textarea_set_placeholder_text(input, placeholder);
   lv_textarea_set_text(input, text);
@@ -6921,8 +7098,8 @@ lv_obj_t* CreateAutoSendSwitch(
   }
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-  lv_obj_set_size(row, state->config.width - 56, kAddSwitchRowHeight);
-  lv_obj_set_pos(row, 28, y);
+  lv_obj_set_size(row, state->config.width - 56, RadioSize(kAddSwitchRowHeight, 76));
+  lv_obj_set_pos(row, 28, RadioFormY(y));
   lv_obj_set_style_bg_color(row,
       lv_color_hex(theme::ActiveThemeColors().surface_container_low),
       LV_PART_MAIN);
@@ -6943,7 +7120,7 @@ lv_obj_t* CreateAutoSendSwitch(
   constexpr int kSubtitleHeight = 30;
   constexpr int kTextGap = 6;
   const int text_top =
-      (kAddSwitchRowHeight - kTitleHeight - kTextGap - kSubtitleHeight) / 2;
+      (RadioSize(kAddSwitchRowHeight, 76) - kTitleHeight - kTextGap - kSubtitleHeight) / 2;
   lv_obj_set_size(title, state->config.width - 190, kTitleHeight);
   lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
   lv_obj_set_pos(title, 20, text_top);
@@ -7050,8 +7227,8 @@ bool ShowAutoSendSettingsPage(RadioViewState* state) {
   }
   lv_obj_remove_style_all(back);
   lv_obj_add_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
-  lv_obj_set_size(back, 62, 62);
-  lv_obj_set_pos(back, 18, 66);
+  lv_obj_set_size(back, RadioSize(62, 44), RadioSize(62, 44));
+  lv_obj_set_pos(back, 18, UseCompactAppLayout(state->config) ? 40 : 66);
   lv_obj_add_event_cb(
       back, AutoSendBackClickedEventCallback, LV_EVENT_CLICKED, state);
   ApplyCircularIconButtonFeedback(back);
@@ -7066,7 +7243,7 @@ bool ShowAutoSendSettingsPage(RadioViewState* state) {
   lv_obj_align(back_icon, LV_ALIGN_CENTER, -4, 0);
   lv_obj_set_width(title, state->config.width);
   lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, kNavigationTitleTop);
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, UseCompactAppLayout(state->config) ? 48 : kNavigationTitleTop);
 
   lv_obj_t* body = lv_obj_create(page);
   if (body == nullptr) {
@@ -7074,9 +7251,10 @@ bool ShowAutoSendSettingsPage(RadioViewState* state) {
     return false;
   }
   state->auto_send_body = body;
-  lv_obj_set_pos(body, 0, kNavigationBodyTop);
+  lv_obj_set_pos(body, 0, UseCompactAppLayout(state->config) ? 96 : kNavigationBodyTop);
   lv_obj_set_size(body, state->config.width,
-      state->config.height - kNavigationBodyTop - kAddPageActionHeight);
+      state->config.height - (UseCompactAppLayout(state->config) ? 96 : kNavigationBodyTop) -
+      (UseCompactAppLayout(state->config) ? 72 : kAddPageActionHeight));
   lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(body, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(body, 0, LV_PART_MAIN);
@@ -7122,7 +7300,7 @@ bool ShowAutoSendSettingsPage(RadioViewState* state) {
   }
   lv_obj_set_width(interval_help, state->config.width - 76);
   lv_label_set_long_mode(interval_help, LV_LABEL_LONG_WRAP);
-  lv_obj_set_pos(interval_help, 38, 258);
+  lv_obj_set_pos(interval_help, 38, RadioFormY(258));
 
   lv_obj_t* action_area = lv_obj_create(page);
   lv_obj_t* save =
@@ -7133,14 +7311,16 @@ bool ShowAutoSendSettingsPage(RadioViewState* state) {
   }
   state->auto_send_action_area = action_area;
   lv_obj_remove_flag(action_area, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_size(action_area, state->config.width, kAddPageActionHeight);
+  lv_obj_set_size(action_area, state->config.width,
+      UseCompactAppLayout(state->config) ? 72 : kAddPageActionHeight);
   lv_obj_align(action_area, LV_ALIGN_BOTTOM_MID, 0, 0);
   lv_obj_set_style_bg_opa(action_area, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(action_area, 0, LV_PART_MAIN);
   lv_obj_set_style_radius(action_area, 0, LV_PART_MAIN);
   lv_obj_set_style_shadow_width(action_area, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(action_area, 0, LV_PART_MAIN);
-  lv_obj_set_size(save, state->config.width - 96, 84);
+  lv_obj_set_size(save, state->config.width - 96,
+      UseCompactAppLayout(state->config) ? 48 : 84);
   lv_obj_align(save, LV_ALIGN_CENTER, 0, 0);
   lv_obj_set_style_radius(save, 42, LV_PART_MAIN);
   lv_obj_set_style_bg_color(save, lv_color_hex(kPrimaryColor), LV_PART_MAIN);
@@ -7161,7 +7341,8 @@ bool ShowAutoSendSettingsPage(RadioViewState* state) {
   SharedKeyboardConfig keyboard_config;
   keyboard_config.width = state->config.width;
   keyboard_config.height =
-      state->config.height * kAddKeyboardHeightPercent / 100;
+      RadioSize(state->config.height * kAddKeyboardHeightPercent / 100,
+          std::max(212, state->config.height * kAddKeyboardHeightPercent / 100));
   state->auto_send_keyboard = CreateSharedKeyboard(page, keyboard_config);
   if (state->auto_send_keyboard == nullptr ||
       !AttachSharedKeyboardToTextArea(
@@ -7177,8 +7358,13 @@ bool ShowAutoSendSettingsPage(RadioViewState* state) {
     CloseAutoSendSettingsPage(state, false);
     return false;
   }
-  if (!RegisterBackNavigationHandler(
-          page, [state]() { CloseAutoSendSettingsPage(state, true); })) {
+  if (!RegisterConditionalBackNavigationHandler(
+          page, [state]() {
+            if (!DismissEncoderKeyboard(state->config, state->auto_send_keyboard)) {
+              CloseAutoSendSettingsPage(state, true);
+            }
+            return true;
+          })) {
     CloseAutoSendSettingsPage(state, false);
     return false;
   }
@@ -7341,10 +7527,22 @@ bool CreateAddChipAndProtocolOptions(lv_obj_t* body, RadioViewState* state,
           : (option_area_width -
                 static_cast<int>(capability_count - 1) * kOptionGap) /
                 static_cast<int>(capability_count);
+  lv_obj_t* chip_parent = body;
+  if (UseCompactAppLayout(state->config)) {
+    chip_parent = lv_obj_create(body);
+    if (chip_parent == nullptr) return false;
+    lv_obj_remove_style_all(chip_parent);
+    lv_obj_set_size(chip_parent, option_area_width, 46);
+    lv_obj_set_pos(chip_parent, 28, RadioFormY(44 + content_offset));
+    lv_obj_add_flag(chip_parent, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(chip_parent, LV_DIR_HOR);
+    lv_obj_set_scrollbar_mode(chip_parent, LV_SCROLLBAR_MODE_OFF);
+  }
   for (size_t index = 0; index < capability_count; ++index) {
     const char* chip_name =
         ChipDisplayName(state->capabilities.entries[index].chip);
-    int button_width = chip_width;
+    int button_width = UseCompactAppLayout(state->config)
+        ? std::max(112, chip_width) : chip_width;
     if (capability_count == 1) {
       lv_point_t text_size = {};
       lv_text_get_size(&text_size, chip_name, Font22(), 0, 0, LV_COORD_MAX,
@@ -7353,10 +7551,13 @@ bool CreateAddChipAndProtocolOptions(lv_obj_t* body, RadioViewState* state,
       button_width = std::min(option_area_width,
           static_cast<int>(text_size.x) + 2 * kHorizontalPadding);
     }
-    state->add_chip_buttons[index] = CreateAddOptionButton(body, state,
+    state->add_chip_buttons[index] = CreateAddOptionButton(chip_parent, state,
         RadioAddOptionGroup::kChip, static_cast<int>(index), chip_name,
-        28 + static_cast<int>(index) * (chip_width + kOptionGap),
-        44 + content_offset, button_width, 62);
+        (UseCompactAppLayout(state->config) ? 0 : 28) +
+            static_cast<int>(index) *
+            ((UseCompactAppLayout(state->config) ? std::max(112, chip_width) : chip_width) + kOptionGap),
+        UseCompactAppLayout(state->config) ? 0 : 44 + content_offset,
+        button_width, 62);
     if (state->add_chip_buttons[index] == nullptr) {
       return false;
     }
@@ -7745,8 +7946,8 @@ bool CreateAddModuleContent(RadioViewState* state) {
     return false;
   }
   lv_obj_remove_flag(unit, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_size(unit, 84, 62);
-  lv_obj_set_pos(unit, state->config.width - 112, 302 + content_offset);
+  lv_obj_set_size(unit, 84, RadioSize(62, 44));
+  lv_obj_set_pos(unit, state->config.width - 112, RadioFormY(302 + content_offset));
   lv_obj_set_style_bg_color(unit,
       lv_color_hex(theme::ActiveThemeColors().surface_container_high),
       LV_PART_MAIN);
@@ -8005,7 +8206,8 @@ bool CreateAddModuleKeyboard(RadioViewState* state) {
   SharedKeyboardConfig keyboard_config;
   keyboard_config.width = state->config.width;
   keyboard_config.height =
-      state->config.height * kAddKeyboardHeightPercent / 100;
+      RadioSize(state->config.height * kAddKeyboardHeightPercent / 100,
+          std::max(212, state->config.height * kAddKeyboardHeightPercent / 100));
   state->add_keyboard = CreateSharedKeyboard(state->add_page, keyboard_config);
   if (state->add_keyboard == nullptr) {
     return false;
@@ -8084,8 +8286,8 @@ bool CreateAddModuleHeader(lv_obj_t* page, RadioViewState* state) {
   }
   lv_obj_remove_style_all(back);
   lv_obj_add_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
-  lv_obj_set_size(back, 62, 62);
-  lv_obj_set_pos(back, 18, 66);
+  lv_obj_set_size(back, RadioSize(62, 44), RadioSize(62, 44));
+  lv_obj_set_pos(back, 18, UseCompactAppLayout(state->config) ? 40 : 66);
   lv_obj_add_event_cb(
       back, AddPageBackClickedEventCallback, LV_EVENT_CLICKED, state);
   ApplyCircularIconButtonFeedback(back);
@@ -8104,7 +8306,7 @@ bool CreateAddModuleHeader(lv_obj_t* page, RadioViewState* state) {
   }
   lv_obj_set_width(title, state->config.width);
   lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, kNavigationTitleTop);
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, UseCompactAppLayout(state->config) ? 48 : kNavigationTitleTop);
   return true;
 }
 
@@ -8120,7 +8322,8 @@ bool CreateAddModuleActionArea(lv_obj_t* page, RadioViewState* state) {
     return false;
   }
   lv_obj_remove_flag(area, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_size(area, state->config.width, kAddPageActionHeight);
+  lv_obj_set_size(area, state->config.width,
+      UseCompactAppLayout(state->config) ? 72 : kAddPageActionHeight);
   lv_obj_align(area, LV_ALIGN_BOTTOM_MID, 0, 0);
   lv_obj_set_style_bg_opa(area, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(area, 0, LV_PART_MAIN);
@@ -8134,7 +8337,8 @@ bool CreateAddModuleActionArea(lv_obj_t* page, RadioViewState* state) {
   }
   state->add_action_area = area;
   state->add_submit_button = button;
-  lv_obj_set_size(button, state->config.width - 96, 84);
+  lv_obj_set_size(button, state->config.width - 96,
+      UseCompactAppLayout(state->config) ? 48 : 84);
   lv_obj_align(button, LV_ALIGN_CENTER, 0, 0);
   lv_obj_set_style_radius(button, 42, LV_PART_MAIN);
   lv_obj_set_style_bg_color(button,
@@ -8261,9 +8465,10 @@ bool ShowAddModulePage(RadioViewState* state) {
     state->add_page = nullptr;
     return false;
   }
-  lv_obj_set_pos(state->add_body, 0, kAddPageHeaderHeight);
+  lv_obj_set_pos(state->add_body, 0, UseCompactAppLayout(state->config) ? 96 : kAddPageHeaderHeight);
   lv_obj_set_size(state->add_body, state->config.width,
-      state->config.height - kAddPageHeaderHeight - kAddPageActionHeight);
+      state->config.height - (UseCompactAppLayout(state->config) ? 96 : kAddPageHeaderHeight) -
+      (UseCompactAppLayout(state->config) ? 72 : kAddPageActionHeight));
   lv_obj_set_style_bg_opa(state->add_body, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(state->add_body, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(state->add_body, 0, LV_PART_MAIN);
@@ -8300,8 +8505,13 @@ bool ShowAddModulePage(RadioViewState* state) {
     state->add_keyboard = nullptr;
     return false;
   }
-  if (!RegisterBackNavigationHandler(
-          page, [state]() { CloseAddModulePage(state); })) {
+  if (!RegisterConditionalBackNavigationHandler(
+          page, [state]() {
+            if (!DismissEncoderKeyboard(state->config, state->add_keyboard)) {
+              CloseAddModulePage(state);
+            }
+            return true;
+          })) {
     CloseAddModulePage(state);
     return false;
   }
@@ -8389,8 +8599,9 @@ bool CreateAddButton(lv_obj_t* parent, RadioViewState* state) {
   if (state->module_count >= kRadioModuleCapacity) {
     lv_obj_add_flag(button, LV_OBJ_FLAG_HIDDEN);
   }
-  lv_obj_set_size(button, 96, 96);
-  lv_obj_align(button, LV_ALIGN_BOTTOM_RIGHT, -40, -42);
+  const bool compact = UseCompactAppLayout(state->config);
+  lv_obj_set_size(button, compact ? 64 : 96, compact ? 64 : 96);
+  lv_obj_align(button, LV_ALIGN_BOTTOM_RIGHT, compact ? -16 : -40, compact ? -12 : -42);
   lv_obj_set_style_radius(button, 48, LV_PART_MAIN);
   lv_obj_set_style_bg_color(button, lv_color_hex(kPrimaryColor), LV_PART_MAIN);
   lv_obj_set_style_bg_color(
@@ -8471,6 +8682,7 @@ lv_obj_t* CreateRadioView(lv_obj_t* parent, const app::AppEntry& app_entry,
     return nullptr;
   }
   state->root = root;
+  RegisterEncoderNavigationScope(root);
   lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_size(root, config.width, config.height);
   lv_obj_align(root, LV_ALIGN_CENTER, 0, 0);
@@ -8492,8 +8704,10 @@ lv_obj_t* CreateRadioView(lv_obj_t* parent, const app::AppEntry& app_entry,
     lv_obj_delete(root);
     return nullptr;
   }
-  lv_obj_set_pos(list, 0, kListTop);
-  lv_obj_set_size(list, config.width, config.height - kListTop);
+  const int list_top = UseCompactAppLayout(config) ? 124 : kListTop;
+  lv_obj_set_pos(list, 0, list_top);
+  lv_obj_set_size(list, config.width, config.height - list_top);
+  if (UseCompactAppLayout(config)) lv_obj_set_style_pad_bottom(list, 88, 0);
   lv_obj_set_style_bg_color(
       list, lv_color_hex(theme::ActiveThemeColors().surface), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(list, LV_OPA_COVER, LV_PART_MAIN);

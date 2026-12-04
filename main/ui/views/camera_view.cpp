@@ -14,9 +14,11 @@
 #include "base/memory.h"
 #include "hal/providers/camera_provider.h"
 #include "ui/input/edge_swipe_indicator.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/theme/theme_provider.h"
+#include "ui/views/app_view_layout.h"
 #include "ui/widgets/prompt/prompt_status.h"
 
 namespace lilygo_box::ui {
@@ -49,6 +51,7 @@ struct CameraViewState {
   bool lock_screen_paused = false;
   bool preview_started = false;
   bool dismiss_stop_requested = false;
+  bool compact = false;
   int width = 0;
   int height = 0;
   uint32_t last_sequence = 0;
@@ -94,7 +97,8 @@ void PositionCameraPromptStatus(CameraViewState* state, lv_obj_t* group) {
                                  : lv_display_get_vertical_resolution(display);
   const int height = lv_obj_get_height(group);
   const int centered_top =
-      (display_height - height) / 2 + kCameraPromptGroupOffsetY;
+      (display_height - height) / 2 +
+      (state->compact ? 20 : kCameraPromptGroupOffsetY);
   const int maximum_top = std::max(0, display_height - height);
   const int group_top = std::min(std::max(centered_top, 0), maximum_top);
   lv_obj_align(group, LV_ALIGN_TOP_MID, 0, group_top);
@@ -197,6 +201,12 @@ void RenderCameraError(CameraViewState* state, CameraError error) {
   config.button_font = &lvgl_font_google_sans_flex_24;
   config.button_callback = RetryCameraClickedEventCallback;
   config.button_user_data = state;
+  if (state->compact) {
+    config.icon_background_size = 48;
+    config.icon_font = &lvgl_font_material_symbols_32;
+    config.title_top = 64;
+    config.message_top = 108;
+  }
   lv_obj_t* group = CreatePromptStatus(state->status_layer, config);
   PositionCameraPromptStatus(state, group);
 }
@@ -367,7 +377,7 @@ void CameraRefreshTimerCallback(lv_timer_t* timer) {
 
   auto* state = static_cast<CameraViewState*>(lv_timer_get_user_data(timer));
   if (state == nullptr || state->camera == nullptr || state->image == nullptr ||
-      state->lock_screen_paused ||
+      state->lock_screen_paused || state->dismiss_stop_requested ||
       state->content_state == CameraContentState::kError) {
     return;
   }
@@ -409,7 +419,16 @@ void CameraRefreshTimerCallback(lv_timer_t* timer) {
   state->image_dsc.data = state->frame_buffer;
   if (source_changed) {
     lv_image_set_src(state->image, &state->image_dsc);
-    lv_obj_center(state->image);
+    if (state->compact && info.width > 0 && info.height > 0) {
+      // 预留状态栏空间，使眼镜横竖屏均能完整显示画面；缩放不改变源缓冲区或摄像头格式。
+      const uint32_t scale = std::min<uint32_t>(
+          state->width * 256U / info.width,
+          std::max(1, state->height - 48) * 256U / info.height);
+      lv_image_set_scale(state->image, std::max<uint32_t>(1, scale));
+      lv_obj_align(state->image, LV_ALIGN_CENTER, 0, 24);
+    } else {
+      lv_obj_center(state->image);
+    }
     state->last_width = info.width;
     state->last_height = info.height;
     state->last_stride = info.stride;
@@ -484,6 +503,9 @@ lv_obj_t* CreateCameraView(lv_obj_t* parent, const app::AppEntry& app_entry,
   lv_obj_set_style_bg_opa(container, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_border_width(container, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(container, 0, LV_PART_MAIN);
+  if (UseCompactAppLayout(config)) {
+    lv_obj_set_style_radius(container, 0, LV_PART_MAIN);
+  }
 
   if (config.set_status_bar_visible) {
     config.set_status_bar_visible(true);
@@ -498,6 +520,8 @@ lv_obj_t* CreateCameraView(lv_obj_t* parent, const app::AppEntry& app_entry,
   state->container = container;
   state->width = config.width;
   state->height = config.height;
+  state->compact = UseCompactAppLayout(config);
+  RegisterEncoderNavigationScope(container);
   state->set_status_bar_text_color = config.set_status_bar_text_color;
   state->set_lock_screen_visibility_callback =
       config.set_lock_screen_visibility_callback;
@@ -520,6 +544,9 @@ lv_obj_t* CreateCameraView(lv_obj_t* parent, const app::AppEntry& app_entry,
     return nullptr;
   }
   MakeTransparent(state->status_layer);
+  if (state->compact) {
+    lv_obj_set_style_radius(state->status_layer, 0, LV_PART_MAIN);
+  }
   lv_obj_remove_flag(state->status_layer, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_remove_flag(state->status_layer, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(state->status_layer, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -556,6 +583,7 @@ void PrepareCameraViewForDismiss(lv_obj_t* camera_view) {
     return;
   }
   state->dismiss_stop_requested = true;
+  if (state->refresh_timer != nullptr) lv_timer_pause(state->refresh_timer);
   if (state->camera != nullptr) {
     state->camera->RequestCameraPreviewStop();
   }

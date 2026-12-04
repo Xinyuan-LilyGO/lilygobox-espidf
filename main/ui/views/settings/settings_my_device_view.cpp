@@ -15,6 +15,7 @@
 #include "hal/lvgl_port.h"
 #include "hal/providers/screen_provider.h"
 #include "ui/animation/transition_animation.h"
+#include "ui/input/encoder_navigation.h"
 #include "ui/input/press_cancel.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/views/settings/settings_basic_view_common.h"
@@ -30,7 +31,11 @@ constexpr uint32_t kFactoryResetCountdownPeriodMs = 1000;
 constexpr int kFactoryResetButtonSide = 26;
 constexpr int kFactoryResetButtonHeight = 76;
 constexpr lv_opa_t kFactoryResetWarningBackgroundOpacity = LV_OPA_20;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+constexpr int kMyDeviceBrandIconSize = 40;
+#else
 constexpr int kMyDeviceBrandIconSize = 72;
+#endif
 constexpr int kMyDeviceBrandIconGap = 16;
 
 constexpr int kUptimeCardGap = 18;
@@ -616,6 +621,16 @@ bool CreateFactoryResetHeader(
  */
 bool CreateFactoryResetContent(
     lv_obj_t* parent, SettingsViewState* state, int width, int height) {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  (void)height;
+  const int icon_size = 40;
+  const int icon_top = 92;
+  const int heading_top = 140;
+  const int message_top = 176;
+  const int notice_top = 258;
+  const int notice_height = 66;
+  const int button_height = 44;
+#else
   const bool compact = height < 800;
   const int icon_size = compact ? 82 : 112;
   const int icon_top = compact ? 132 : 220;
@@ -624,6 +639,7 @@ bool CreateFactoryResetContent(
   const int notice_top = compact ? 350 : 620;
   const int notice_height = compact ? 74 : 118;
   const int button_height = compact ? 66 : kFactoryResetButtonHeight;
+#endif
 
   lv_obj_t* icon_box = CreateBox(parent, icon_size, icon_size,
       theme::FixedColors().error_container,
@@ -659,7 +675,11 @@ bool CreateFactoryResetContent(
   lv_obj_set_width(message, width - 2 * (kFactoryResetButtonSide + 16));
   lv_label_set_long_mode(message, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  lv_obj_set_style_text_line_space(message, 0, LV_PART_MAIN);
+#else
   lv_obj_set_style_text_line_space(message, 7, LV_PART_MAIN);
+#endif
   lv_obj_align(message, LV_ALIGN_TOP_MID, 0, message_top);
 
   const int notice_width = width - 2 * kFactoryResetButtonSide;
@@ -1146,21 +1166,28 @@ bool CreateDeviceSpecCard(lv_obj_t* parent, const AppViewConfig&, int width,
   }
   lv_obj_align_to(model_version, title, LV_ALIGN_OUT_RIGHT_MID, 14, 2);
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  const int first_y = kDetailCardPaddingTop + 54;
+  constexpr int kSpecStep = 68;
+#else
   const int first_y = kDetailCardPaddingTop + 82;
+  constexpr int kSpecStep = 86;
+#endif
   return CreateSpecText(card, info.chip.model, "Processor", kDetailCardPaddingX,
              first_y) &&
          CreateSpecText(card, memory_text, "Runtime memory",
-             kDetailCardPaddingX, first_y + 86) &&
+             kDetailCardPaddingX, first_y + kSpecStep) &&
          CreateSpecText(card, battery_text, "Battery capacity",
-             kDetailCardPaddingX, first_y + 172) &&
+             kDetailCardPaddingX, first_y + kSpecStep * 2) &&
          CreateSpecText(card, resolution_text, "Resolution",
-             kDetailCardPaddingX, first_y + 258) &&
+             kDetailCardPaddingX, first_y + kSpecStep * 3) &&
          CreateSpecText(card, info.screen.type, "Screen type",
-             kDetailCardPaddingX, first_y + 344) &&
+             kDetailCardPaddingX, first_y + kSpecStep * 4) &&
          CreateSpecText(card, info.camera.type, "Camera type",
-             kDetailCardPaddingX, first_y + 430) &&
+             kDetailCardPaddingX, first_y + kSpecStep * 5) &&
          CreateSpecText(card, info.software.software_build_date,
-             "Firmware build date", kDetailCardPaddingX, first_y + 516);
+             "Firmware build date", kDetailCardPaddingX,
+             first_y + kSpecStep * 6);
 }
 
 /**
@@ -1266,6 +1293,7 @@ bool ShowMyDevicePageInternal(SettingsViewState* state) {
   }
   state->detail_page = page;
   state->detail_closing = false;
+  RegisterEncoderNavigationScope(page);
 
   lv_obj_remove_flag(page, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(page, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -1283,7 +1311,10 @@ bool ShowMyDevicePageInternal(SettingsViewState* state) {
     return false;
   }
 
-  lv_obj_t* body = lv_obj_create(page);
+  const bool has_encoder = config.lvgl_port != nullptr &&
+                           config.lvgl_port->encoder_group() != nullptr;
+  lv_obj_t* body = has_encoder ? CreateEncoderNavigationScrollArea(page)
+                               : lv_obj_create(page);
   if (body == nullptr) {
     CloseMyDevicePage(state, false);
     return false;
@@ -1292,7 +1323,8 @@ bool ShowMyDevicePageInternal(SettingsViewState* state) {
   lv_obj_set_size(body, config.width, config.height - kDetailBodyTop);
   lv_obj_align(body, LV_ALIGN_TOP_LEFT, 0, kDetailBodyTop);
   lv_obj_set_scroll_dir(body, LV_DIR_VER);
-  lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_OFF);
+  lv_obj_set_scrollbar_mode(
+      body, has_encoder ? LV_SCROLLBAR_MODE_ACTIVE : LV_SCROLLBAR_MODE_OFF);
   lv_obj_add_flag(body, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(body, LV_OBJ_FLAG_GESTURE_BUBBLE);
   lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLL_ELASTIC);

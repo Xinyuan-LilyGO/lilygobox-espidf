@@ -36,6 +36,13 @@ elseif(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
         "hal/device/common"
         "hal/device/t_display_p4_air"
         "hal/usb")
+elseif(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+    list(APPEND src_dirs
+        "hal/device/common"
+        "hal/device/t_glasses_p4"
+        "hal/usb")
+    # T-Glasses 无需依赖 NFC/RFAL。
+    list(APPEND exclude_srcs "hal/device/common/st25r3916_nfc.cpp")
 endif()
 
 idf_component_register(

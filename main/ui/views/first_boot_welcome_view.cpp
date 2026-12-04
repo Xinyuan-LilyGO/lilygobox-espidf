@@ -2,6 +2,7 @@
  * @Description: Material 风格首次开机欢迎页实现
  */
 #include "ui/views/first_boot_welcome_view.h"
+#include "ui/input/encoder_navigation.h"
 
 #include <algorithm>
 #include <new>
@@ -170,6 +171,7 @@ bool BuildLandscapeLayout(lv_obj_t* page, int width, int height,
   const int hero_size = std::min(kHeroSize, height / 3);
   const int content_width = std::max(260, width / 2 - 2 * side_padding);
   const int button_width = std::min(kButtonMaxWidth, content_width);
+  const bool compact = height <= 400;
 
   lv_obj_t* hero = CreateHero(page, hero_size);
   if (hero == nullptr) {
@@ -187,32 +189,32 @@ bool BuildLandscapeLayout(lv_obj_t* page, int width, int height,
   lv_obj_set_size(content, content_width, height - 2 * side_padding);
   lv_obj_align(content, LV_ALIGN_RIGHT_MID, -side_padding, 0);
 
-  lv_obj_t* title =
-      CreateLabel(content, "Welcome to LilygoBox", colors.on_surface, Font48());
+  lv_obj_t* title = CreateLabel(content, "Welcome to LilygoBox",
+      colors.on_surface, compact ? Font36() : Font48());
   if (title == nullptr) {
     return false;
   }
   lv_obj_set_width(title, content_width);
   lv_label_set_long_mode(title, LV_LABEL_LONG_WRAP);
-  lv_obj_align(title, LV_ALIGN_TOP_LEFT, 0, 42);
+  lv_obj_align(title, LV_ALIGN_TOP_LEFT, 0, compact ? 0 : 42);
 
   lv_obj_t* body = CreateLabel(content,
       "Your apps, connections, and device controls are ready in one place.",
-      colors.on_surface_variant, Font28());
+      colors.on_surface_variant, compact ? Font24() : Font28());
   if (body == nullptr) {
     return false;
   }
   lv_obj_set_width(body, content_width);
   lv_label_set_long_mode(body, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_line_space(body, 6, LV_PART_MAIN);
-  lv_obj_align_to(body, title, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 22);
+  lv_obj_align_to(body, title, LV_ALIGN_OUT_BOTTOM_LEFT, 0, compact ? 10 : 22);
 
   lv_obj_t* button = CreateGetStartedButton(
       content, button_width, kCompactButtonHeight, colors, state);
   if (button == nullptr) {
     return false;
   }
-  lv_obj_align(button, LV_ALIGN_BOTTOM_LEFT, 0, -48);
+  lv_obj_align(button, LV_ALIGN_BOTTOM_LEFT, 0, compact ? 0 : -48);
   return true;
 }
 
@@ -263,6 +265,7 @@ lv_obj_t* CreateFirstBootWelcomeView(
   }
 
   lv_obj_move_to_index(page, -1);
+  RegisterEncoderNavigationScope(page);
   return page;
 }
 
