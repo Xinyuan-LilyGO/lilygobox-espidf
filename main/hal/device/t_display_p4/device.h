@@ -291,6 +291,12 @@ class TDisplayP4Device final : public ScreenProvider,
 
   size_t ReadMicPcm(int16_t* mono_samples, size_t max_samples) override;
 
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2)
+  bool SupportsMicReferenceCapture() const override { return true; }
+  size_t ReadMicWithReferencePcm(int16_t* interleaved_mic_ref,
+                                 size_t max_frames) override;
+#endif
+
   bool WriteSpeakerPcm(const int16_t* mono_samples,
                        size_t sample_count) override;
 

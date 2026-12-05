@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 
@@ -886,6 +887,20 @@ size_t TGlassesP4Device::ReadMicPcm(int16_t* mono_samples, size_t max_samples) {
     total += frames;
   }
   return total;
+}
+
+size_t TGlassesP4Device::ReadMicWithReferencePcm(
+    int16_t* interleaved_mic_ref, size_t max_frames) {
+  constexpr size_t kBytesPerFrame = 2 * sizeof(int16_t);
+  auto input = driver_.es8389_input_codec_dev();
+  if (input == nullptr || interleaved_mic_ref == nullptr || max_frames == 0 ||
+      max_frames > static_cast<size_t>(INT_MAX) / kBytesPerFrame) {
+    return 0;
+  }
+  const int bytes = static_cast<int>(max_frames * kBytesPerFrame);
+  return esp_codec_dev_read(input, interleaved_mic_ref, bytes) == ESP_CODEC_DEV_OK
+             ? max_frames
+             : 0;
 }
 
 bool TGlassesP4Device::WriteSpeakerPcm(const int16_t* mono_samples,

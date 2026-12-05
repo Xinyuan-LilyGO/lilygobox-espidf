@@ -3574,6 +3574,14 @@ bool Application::ProcessDeviceControl(bool screen_task) {
   if (!app::TakeDeviceControlCommand(screen_task, &command)) return false;
   const char* error = "hardware_failed";
   switch (command.field) {
+    case app::DeviceControlField::kOpenPage: {
+      lvgl_port_.Lock();
+      const bool opened = screen_lock_state_.load() == ScreenLockState::kUnlocked &&
+                          ui_manager_.OpenAppById(command.text);
+      lvgl_port_.Unlock();
+      app::CompleteDeviceControlCommand(command, opened ? "" : "page_unavailable");
+      return opened;
+    }
     case app::DeviceControlField::kDeviceName:
       LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
                  "Apply device name command: request=%d, bytes=%u\n",

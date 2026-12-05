@@ -116,6 +116,10 @@ class TGlassesP4Device final : public ScreenProvider,
 
   size_t ReadMicPcm(int16_t* mono_samples, size_t max_samples) override;
 
+  bool SupportsMicReferenceCapture() const override { return true; }
+  size_t ReadMicWithReferencePcm(int16_t* interleaved_mic_ref,
+                                 size_t max_frames) override;
+
   bool WriteSpeakerPcm(const int16_t* mono_samples,
                        size_t sample_count) override;
 

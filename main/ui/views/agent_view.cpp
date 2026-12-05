@@ -579,8 +579,6 @@ lv_obj_t* CreateAgentView(lv_obj_t* parent, const app::AppEntry& app_entry,
     auto* view = static_cast<AgentViewState*>(lv_event_get_user_data(event));
     if (view->timer != nullptr) lv_timer_delete(view->timer);
     if (view->drawer.overlay != nullptr) lv_obj_delete(view->drawer.overlay);
-    app::VoiceBridge::Instance().RequestAction("stop");
-    app::VoiceBridge::Instance().StopSession();
     delete view;
   }, LV_EVENT_DELETE, state);
   Refresh(state);

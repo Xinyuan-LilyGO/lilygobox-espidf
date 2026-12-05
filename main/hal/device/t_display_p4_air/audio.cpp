@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 
@@ -203,7 +204,8 @@ bool TDisplayP4AirDevice::SetSpeakerVolumePercent(int percent) {
   }
 
   const bool audio_active =
-      speaker_.running.load() || microphone_.running.load();
+      speaker_.running.load() || microphone_.running.load() ||
+      audio_stream_active_.load();
   if (!audio_active) {
     // 音频未运行时只缓存音量，下一次启用编解码器时会自动恢复。
     speaker_.volume_percent.store(clamped_percent);
@@ -533,32 +535,39 @@ bool TDisplayP4AirDevice::WaitForPausedAudioFile() {
 
 bool TDisplayP4AirDevice::UpdateAudioCodecOperatingMode() {
   const bool audio_active =
-      speaker_.running.load() || microphone_.running.load();
+      speaker_.running.load() || microphone_.running.load() ||
+      audio_stream_active_.load();
   const auto mode = audio_active
                         ? TDisplayP4AirBoardDriver::Es8390OperatingMode::kActive
                         : TDisplayP4AirBoardDriver::Es8390OperatingMode::kSleep;
-  if (!driver_.SetEs8390OperatingMode(mode)) {
-    return false;
+  const bool mode_set = driver_.SetEs8390OperatingMode(mode);
+  if (!mode_set || !audio_active) {
+    speaker_.sample_rate_hz.store(0);
+    return mode_set;
   }
-  return !audio_active ||
-         esp_codec_dev_set_out_vol(driver_.es8390_output_codec_dev(),
+  if (speaker_.sample_rate_hz.load() == 0) {
+    speaker_.sample_rate_hz.store(device::es8390::kSampleRate);
+  }
+  return esp_codec_dev_set_out_vol(driver_.es8390_output_codec_dev(),
              speaker_.volume_percent.load()) == ESP_CODEC_DEV_OK;
 }
 
 bool TDisplayP4AirDevice::Configure(
     uint32_t sample_rate_hz, uint8_t channel_count, uint8_t bits_per_sample) {
   if ((channel_count != 1 && channel_count != 2) ||
-      bits_per_sample != kSpeakerPlaybackBitsPerSample) {
+      bits_per_sample != kSpeakerPlaybackBitsPerSample || sample_rate_hz == 0) {
     return false;
   }
-  if (!driver_.IsEs8390Ready() && !driver_.InitEs8390()) {
-    return false;
+  if (!driver_.IsEs8390Ready()) {
+    speaker_.sample_rate_hz.store(0);
+    if (!driver_.InitEs8390()) return false;
   }
   if (!UpdateAudioCodecOperatingMode()) {
     return false;
   }
   esp_codec_dev_handle_t output = driver_.es8390_output_codec_dev();
-  if (output == nullptr) {
+  esp_codec_dev_handle_t input = driver_.es8390_input_codec_dev();
+  if (output == nullptr || input == nullptr) {
     return false;
   }
   if (speaker_.sample_rate_hz.load() == sample_rate_hz) {
@@ -575,8 +584,13 @@ bool TDisplayP4AirDevice::Configure(
       .sample_rate = sample_rate_hz,
       .mclk_multiple = device::es8390::kMclkMultiple,
   };
-  if (esp_codec_dev_close(output) != ESP_CODEC_DEV_OK ||
-      esp_codec_dev_open(output, &sample_info) != ESP_CODEC_DEV_OK) {
+  if (esp_codec_dev_close(input) != ESP_CODEC_DEV_OK ||
+      esp_codec_dev_close(output) != ESP_CODEC_DEV_OK ||
+      esp_codec_dev_open(output, &sample_info) != ESP_CODEC_DEV_OK ||
+      esp_codec_dev_open(input, &sample_info) != ESP_CODEC_DEV_OK) {
+    driver_.SetEs8390OperatingMode(
+        TDisplayP4AirBoardDriver::Es8390OperatingMode::kSleep);
+    speaker_.sample_rate_hz.store(0);
     return false;
   }
   speaker_.sample_rate_hz.store(sample_rate_hz);
@@ -820,31 +834,17 @@ bool TDisplayP4AirDevice::OpenAudioStream(const AudioStreamConfig& config) {
       config.sample_rate_hz == 0) {
     return false;
   }
+  audio_stream_active_.store(true);
   if (!Configure(config.sample_rate_hz, kSpeakerPlaybackChannelCount,
                  config.bits_per_sample)) {
+    CloseAudioStream();
     return false;
-  }
-  if (config.direction != AudioStreamDirection::kPlaybackOnly) {
-    auto input = driver_.es8390_input_codec_dev();
-    if (input == nullptr) return false;
-    esp_codec_dev_sample_info_t sample_info = {
-        .bits_per_sample = config.bits_per_sample,
-        .channel = kSpeakerPlaybackChannelCount,
-        .channel_mask = static_cast<uint16_t>(
-            ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) |
-            ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1)),
-        .sample_rate = config.sample_rate_hz,
-        .mclk_multiple = device::es8390::kMclkMultiple,
-    };
-    if (esp_codec_dev_close(input) != ESP_CODEC_DEV_OK ||
-        esp_codec_dev_open(input, &sample_info) != ESP_CODEC_DEV_OK) {
-      return false;
-    }
   }
   return true;
 }
 
 void TDisplayP4AirDevice::CloseAudioStream() {
+  audio_stream_active_.store(false);
   UpdateAudioCodecOperatingMode();
 }
 
@@ -869,6 +869,20 @@ size_t TDisplayP4AirDevice::ReadMicPcm(int16_t* mono_samples,
     total += frames;
   }
   return total;
+}
+
+size_t TDisplayP4AirDevice::ReadMicWithReferencePcm(
+    int16_t* interleaved_mic_ref, size_t max_frames) {
+  constexpr size_t kBytesPerFrame = 2 * sizeof(int16_t);
+  auto input = driver_.es8390_input_codec_dev();
+  if (input == nullptr || interleaved_mic_ref == nullptr || max_frames == 0 ||
+      max_frames > static_cast<size_t>(INT_MAX) / kBytesPerFrame) {
+    return 0;
+  }
+  const int bytes = static_cast<int>(max_frames * kBytesPerFrame);
+  return esp_codec_dev_read(input, interleaved_mic_ref, bytes) == ESP_CODEC_DEV_OK
+             ? max_frames
+             : 0;
 }
 
 bool TDisplayP4AirDevice::WriteSpeakerPcm(const int16_t* mono_samples,

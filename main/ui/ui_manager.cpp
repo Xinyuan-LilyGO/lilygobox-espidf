@@ -3208,6 +3208,31 @@ bool UiManager::CreateActiveAppView(const app::AppEntry& app_entry) {
   return true;
 }
 
+bool UiManager::OpenAppById(const char* app_id) {
+  if (startup_screen_ != nullptr || first_boot_welcome_screen_ != nullptr ||
+      lock_screen_ != nullptr || root_screen_ == nullptr ||
+      launcher_container_ == nullptr || app_id == nullptr || app_id[0] == '\0') {
+    return false;
+  }
+  if (std::strcmp(app_id, "home") == 0) {
+    ShowLauncher();
+    return true;
+  }
+  for (const auto* catalog :
+      {&app::GetHomeAppCatalog(), &app::GetDockAppCatalog()}) {
+    for (size_t index = 0; index < catalog->entry_count; ++index) {
+      const auto& entry = catalog->entries[index];
+      if (entry.id == nullptr || std::strcmp(entry.id, app_id) != 0) continue;
+      if (active_view_container_ != nullptr) {
+        if (active_app_entry_ == &entry) return true;
+        ShowLauncher();
+      }
+      return ShowAppView(entry);
+    }
+  }
+  return false;
+}
+
 bool UiManager::ShowAppView(const app::AppEntry& app_entry) {
   if (root_screen_ == nullptr || launcher_container_ == nullptr) {
     return false;

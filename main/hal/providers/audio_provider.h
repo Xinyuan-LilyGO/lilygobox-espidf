@@ -217,6 +217,12 @@ class AudioProvider {
    */
   virtual size_t ReadMicPcm(int16_t* mono_samples, size_t max_samples) = 0;
 
+  virtual bool SupportsMicReferenceCapture() const { return false; }
+  virtual size_t ReadMicWithReferencePcm(int16_t* interleaved_mic_ref,
+                                         size_t max_frames) {
+    return 0;
+  }
+
   /**
    * @brief 写入单声道 16-bit 扬声器 PCM 采样数据
    * @param mono_samples 输入样本缓冲区

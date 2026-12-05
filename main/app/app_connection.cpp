@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "app/agent_chat.h"
+#include "app/app_catalog.h"
 #include "app/camera_snapshot.h"
 #include "app/connection_tls.h"
 #include "app/device_control.h"
@@ -791,6 +792,34 @@ bool ParseControlCommand(const cJSON* input, DeviceControlCommand* command) {
   return true;
 }
 
+bool IsTopLevelPage(const char* page) {
+  if (page == nullptr || page[0] == '\0') return false;
+  if (std::strcmp(page, "home") == 0) return true;
+  for (const auto* catalog : {&GetHomeAppCatalog(), &GetDockAppCatalog()}) {
+    for (size_t index = 0; index < catalog->entry_count; ++index) {
+      const auto& entry = catalog->entries[index];
+      if (entry.id != nullptr && std::strcmp(entry.id, page) == 0) return true;
+    }
+  }
+  return false;
+}
+
+bool ParseOpenPageCommand(const cJSON* input, const char* json, size_t length,
+                          DeviceControlCommand* command) {
+  if (std::strcmp(StringField(input, "field"), "openPage") != 0) return false;
+  const char* page = StringField(input, "value");
+  if (!IsTopLevelPage(page) || std::memchr(json, '\0', length))
+    return false;
+  while (const char* escape = std::strchr(json, '\\')) {
+    if (std::strncmp(escape, "\\u0000", 6) == 0) return false;
+    if (escape[1] == '\0') break;
+    json = escape + 2;
+  }
+  command->field = DeviceControlField::kOpenPage;
+  std::snprintf(command->text, sizeof(command->text), "%s", page);
+  return true;
+}
+
 /**
  * @brief 接收授权与控制消息；硬件控制仅入队，结果由客户端轮询领取
  * @param request WebSocket 请求
@@ -1046,26 +1075,37 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
       reply = Message("state");
       AddDeviceInfo(reply);
       AddControlState(reply);
-    } else if ((std::strcmp(type, "control.set") == 0 ||
+    } else if ((std::strcmp(type, "device.control") == 0 ||
+                std::strcmp(type, "control.set") == 0 ||
                 std::strcmp(type, "control.poll") == 0) &&
                fd == g_active_fd && g_status.connected) {
+      const bool open_page = std::strcmp(type, "device.control") == 0;
       const cJSON* id = cJSON_GetObjectItemCaseSensitive(input, "requestId");
-      if (!cJSON_IsNumber(id) || id->valuedouble < 1 ||
-          id->valuedouble > INT32_MAX || id->valuedouble != id->valueint) {
+      const bool valid_id = cJSON_IsNumber(id) && id->valuedouble >= 1 &&
+                            id->valuedouble <= INT32_MAX &&
+                            id->valuedouble == id->valueint;
+      int request_id = valid_id ? id->valueint : 0;
+      if (!open_page && !valid_id) {
         cJSON_Delete(input);
         return ESP_FAIL;
       }
+      if (open_page && id == nullptr && session->control.request_id < INT32_MAX)
+        request_id = session->control.request_id + 1;
+      DeviceControlCommand command;
+      command.session_id = session->session_id;
+      command.request_id = request_id;
       const char* error = nullptr;
-      if (std::strcmp(type, "control.set") == 0 &&
-          id->valueint != session->control.request_id) {
-        DeviceControlCommand command;
-        command.session_id = session->session_id;
-        command.request_id = id->valueint;
+      if (open_page && !ParseOpenPageCommand(input, buffer, frame.len, &command)) {
+        error = "invalid_value";
+      } else if (request_id == 0) {
+        error = "invalid_request";
+      } else if ((open_page || std::strcmp(type, "control.set") == 0) &&
+                 request_id != session->control.request_id) {
         if (session->control_pending || session->control_executing) {
           error = "busy";
-        } else if (id->valueint <= session->control.request_id) {
+        } else if (request_id <= session->control.request_id) {
           error = "stale_request";
-        } else if (!ParseControlCommand(input, &command)) {
+        } else if (!open_page && !ParseControlCommand(input, &command)) {
           error = "invalid_or_unsupported";
         } else {
           session->control = command;
@@ -1074,12 +1114,20 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
           session->control_until = NowMs() + 5000;
           session->control_error[0] = '\0';
         }
-      } else if (id->valueint != session->control.request_id) {
+      } else if (request_id != session->control.request_id ||
+                 (open_page && (session->control.field != DeviceControlField::kOpenPage ||
+                                std::strcmp(session->control.text, command.text) != 0))) {
         error = "unknown_request";
       }
       const bool completed = error != nullptr || session->control_completed;
-      reply = Message(completed ? "control.result" : "control.queued");
-      cJSON_AddNumberToObject(reply, "requestId", id->valueint);
+      reply = Message(open_page ? "device.control.ack"
+                                : completed ? "control.result" : "control.queued");
+      if (valid_id || (request_id != 0 && error == nullptr))
+        cJSON_AddNumberToObject(reply, "requestId", request_id);
+      if (open_page && !completed) {
+        cJSON_AddBoolToObject(reply, "ok", true);
+        cJSON_AddBoolToObject(reply, "queued", true);
+      }
       if (completed) {
         if (error == nullptr) error = session->control_error;
         cJSON_AddBoolToObject(reply, "ok", error[0] == '\0');
@@ -1736,7 +1784,8 @@ bool TakeDeviceControlCommand(bool screen_task, DeviceControlCommand* command) {
     return false;
   }
   if (screen_task !=
-      (session->control.field == DeviceControlField::kScreenEnabled))
+      (session->control.field == DeviceControlField::kScreenEnabled ||
+       session->control.field == DeviceControlField::kOpenPage))
     return false;
   *command = session->control;
   session->control_pending = false;

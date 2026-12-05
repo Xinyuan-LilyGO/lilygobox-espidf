@@ -21,6 +21,7 @@ enum class DeviceControlField {
   kHapticStrength,
   kBatteryCapacityMah,
   kDeviceName,
+  kOpenPage,
 };
 
 struct DeviceControlCommand {

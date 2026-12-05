@@ -50,6 +50,8 @@ class UiManager final {
  public:
   UiManager() = default;
 
+  bool OpenAppById(const char* app_id);
+
   /**
    * @brief 初始化 launcher 和根屏幕 UI
    * @param screen 屏幕接口

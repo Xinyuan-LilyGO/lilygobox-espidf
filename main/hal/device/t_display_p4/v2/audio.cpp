@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
@@ -901,6 +902,17 @@ size_t TDisplayP4Device::ReadMicPcm(int16_t* mono_samples, size_t max_samples) {
     total += frames;
   }
   return total;
+}
+
+size_t TDisplayP4Device::ReadMicWithReferencePcm(
+    int16_t* interleaved_mic_ref, size_t max_frames) {
+  constexpr size_t kBytesPerFrame = 2 * sizeof(int16_t);
+  if (interleaved_mic_ref == nullptr || max_frames == 0 ||
+      max_frames > static_cast<size_t>(INT_MAX) / kBytesPerFrame) {
+    return 0;
+  }
+  return CodecRead(interleaved_mic_ref, max_frames * kBytesPerFrame) /
+         kBytesPerFrame;
 }
 
 bool TDisplayP4Device::WriteSpeakerPcm(const int16_t* mono_samples,

@@ -26,8 +26,8 @@ constexpr size_t kFrameSamples = 320;  // 20 ms @ 16 kHz
 constexpr size_t kFrameBytes = kFrameSamples * sizeof(int16_t);
 constexpr size_t kUplinkBufferBytes = 16 * 1024;
 constexpr size_t kDownlinkBufferBytes = 96 * 1024;
-constexpr size_t kRefBufferBytes = 4 * 1024;
 constexpr size_t kMaxRefBufferedBytes = kFrameBytes * 5;  // ~100 ms cap
+constexpr size_t kRefBufferBytes = kMaxRefBufferedBytes + 1;
 constexpr uint32_t kVoiceTaskStackBytes = 12 * 1024;
 constexpr UBaseType_t kVoiceWsSendPriority = 4;
 constexpr UBaseType_t kVoiceUplinkPriority = 5;
@@ -156,11 +156,14 @@ const char* VoiceBridge::StartSession(const char* agent_name,
 
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    const bool use_software_reference =
+        audio_ != nullptr && !audio_->SupportsMicReferenceCapture();
     if (!CreatePsramStreamBuffer(&uplink_stream_, kUplinkBufferBytes,
                                  kFrameBytes) ||
         !CreatePsramStreamBuffer(&downlink_stream_, kDownlinkBufferBytes,
                                  kFrameBytes) ||
-        !CreatePsramStreamBuffer(&ref_stream_, kRefBufferBytes, 1)) {
+        (use_software_reference &&
+         !CreatePsramStreamBuffer(&ref_stream_, kRefBufferBytes, 1))) {
       DestroyPsramStreamBuffer(&uplink_stream_);
       DestroyPsramStreamBuffer(&downlink_stream_);
       DestroyPsramStreamBuffer(&ref_stream_);
@@ -443,43 +446,41 @@ void VoiceBridge::RunUplinkLoop() {
   const esp_afe_sr_iface_t* afe_handle = nullptr;
   esp_afe_sr_data_t* afe_data = nullptr;
   StreamBufferHandle_t ref_stream = nullptr;
+  hal::AudioProvider* afe_audio = nullptr;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     afe_handle = afe_handle_;
     afe_data = afe_data_;
     ref_stream = ref_stream_.handle;
+    afe_audio = audio_;
   }
 
-  if (afe_handle != nullptr && afe_data != nullptr) {
+  if (afe_handle != nullptr && afe_data != nullptr && afe_audio != nullptr) {
     const int chunk_samples = afe_handle->get_feed_chunksize(afe_data);
     const int channels = afe_handle->get_feed_channel_num(afe_data);
-    if (chunk_samples > 0 && channels > 0) {
-      std::vector<int16_t> mic_buf(static_cast<size_t>(chunk_samples));
-      std::vector<int16_t> ref_buf(static_cast<size_t>(chunk_samples));
-      std::vector<int16_t> feed_buf(
-          static_cast<size_t>(chunk_samples) * static_cast<size_t>(channels));
+    if (chunk_samples > 0 && channels == 2) {
+      const bool hardware_reference = afe_audio->SupportsMicReferenceCapture();
+      const size_t frames = static_cast<size_t>(chunk_samples);
+      std::vector<int16_t> mic_buf(hardware_reference ? 0 : frames);
+      std::vector<int16_t> ref_buf(hardware_reference ? 0 : frames);
+      std::vector<int16_t> feed_buf(frames * channels);
       while (running_.load()) {
-        hal::AudioProvider* audio = nullptr;
-        {
-          std::lock_guard<std::mutex> lock(mutex_);
-          audio = audio_;
-        }
-        if (audio == nullptr) break;
-        const size_t read_samples =
-            audio->ReadMicPcm(mic_buf.data(), mic_buf.size());
-        if (read_samples < mic_buf.size()) {
+        const size_t read_frames = hardware_reference
+            ? afe_audio->ReadMicWithReferencePcm(feed_buf.data(), frames)
+            : afe_audio->ReadMicPcm(mic_buf.data(), frames);
+        if (read_frames < frames) {
           vTaskDelay(pdMS_TO_TICKS(10));
           continue;
         }
-        std::fill(ref_buf.begin(), ref_buf.end(), 0);
-        if (ref_stream != nullptr) {
-          xStreamBufferReceive(ref_stream, ref_buf.data(),
-              ref_buf.size() * sizeof(int16_t), 0);
-        }
-        for (int i = 0; i < chunk_samples; ++i) {
-          feed_buf[static_cast<size_t>(i) * channels] = mic_buf[i];
-          if (channels > 1) {
-            feed_buf[static_cast<size_t>(i) * channels + 1] = ref_buf[i];
+        if (!hardware_reference) {
+          std::fill(ref_buf.begin(), ref_buf.end(), 0);
+          if (ref_stream != nullptr) {
+            xStreamBufferReceive(ref_stream, ref_buf.data(),
+                ref_buf.size() * sizeof(int16_t), 0);
+          }
+          for (size_t frame = 0; frame < frames; ++frame) {
+            feed_buf[frame * channels] = mic_buf[frame];
+            feed_buf[frame * channels + 1] = ref_buf[frame];
           }
         }
         afe_handle->feed(afe_data, feed_buf.data());
@@ -552,7 +553,7 @@ void VoiceBridge::RunWsSendLoop() {
 
 void VoiceBridge::RunDownlinkLoop() {
   std::array<int16_t, kFrameSamples> pcm{};
-  std::array<int16_t, kFrameSamples / 2> silence{};
+  std::array<int16_t, kFrameSamples> silence{};
   while (running_.load()) {
     StreamBufferHandle_t stream = nullptr;
     StreamBufferHandle_t ref_stream = nullptr;
@@ -566,25 +567,23 @@ void VoiceBridge::RunDownlinkLoop() {
     if (stream == nullptr || audio == nullptr) break;
     const size_t bytes =
         xStreamBufferReceive(stream, pcm.data(), kFrameBytes, 0);
-    if (bytes >= sizeof(int16_t)) {
-      const size_t sample_count = bytes / sizeof(int16_t);
-      if (audio->WriteSpeakerPcm(pcm.data(), sample_count) &&
-          ref_stream != nullptr) {
-        const size_t ref_bytes = sample_count * sizeof(int16_t);
-        const size_t avail = xStreamBufferBytesAvailable(ref_stream);
-        if (avail + ref_bytes > kMaxRefBufferedBytes) {
-          std::array<uint8_t, kFrameBytes> discard{};
-          xStreamBufferReceive(ref_stream, discard.data(),
-              std::min(discard.size(), avail), 0);
-        }
-        xStreamBufferSend(ref_stream, pcm.data(), ref_bytes, 0);
-      }
-    } else {
-      const TickType_t before = xTaskGetTickCount();
-      audio->WriteSpeakerPcm(silence.data(), silence.size());
-      if (xTaskGetTickCount() == before) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-      }
+    const bool has_pcm = bytes >= sizeof(int16_t);
+    const size_t sample_count =
+        has_pcm ? bytes / sizeof(int16_t) : kFrameSamples / 2;
+    const int16_t* samples = has_pcm ? pcm.data() : silence.data();
+    const TickType_t before = xTaskGetTickCount();
+    const bool played = audio->SpeakerEnabled() &&
+                        audio->WriteSpeakerPcm(samples, sample_count);
+    const size_t ref_bytes = sample_count * sizeof(int16_t);
+    if (ref_stream != nullptr &&
+        xStreamBufferSpacesAvailable(ref_stream) >= ref_bytes) {
+      xStreamBufferSend(ref_stream, played ? samples : silence.data(),
+                        ref_bytes, 0);
+    }
+    if ((!has_pcm || !played) && xTaskGetTickCount() == before) {
+      const TickType_t frame_ticks =
+          pdMS_TO_TICKS(sample_count * 1000 / kVoiceSampleRateHz);
+      vTaskDelay(std::max<TickType_t>(1, frame_ticks));
     }
   }
   downlink_done_.store(true);

@@ -266,6 +266,10 @@ class TDisplayP4AirDevice final : public ScreenProvider,
 
   size_t ReadMicPcm(int16_t* mono_samples, size_t max_samples) override;
 
+  bool SupportsMicReferenceCapture() const override { return true; }
+  size_t ReadMicWithReferencePcm(int16_t* interleaved_mic_ref,
+                                 size_t max_frames) override;
+
   bool WriteSpeakerPcm(const int16_t* mono_samples,
                        size_t sample_count) override;
 
@@ -1233,7 +1237,7 @@ class TDisplayP4AirDevice final : public ScreenProvider,
     // MP3 文件待定位的播放时间，单位毫秒
     std::atomic<uint32_t> seek_position_ms{0};
     // 当前 ES8390 输出采样率
-    std::atomic<uint32_t> sample_rate_hz{44100};
+    std::atomic<uint32_t> sample_rate_hz{0};
     // 当前扬声器音量百分比，ES8390 重新唤醒后用于恢复用户设置。
     std::atomic<int> volume_percent{100};
     // 当前 MP3 文件绝对路径
@@ -1589,6 +1593,7 @@ class TDisplayP4AirDevice final : public ScreenProvider,
   HapticState haptic_;
   // 麦克风采样状态，供 UI 和后台采样任务共享
   MicrophoneState microphone_;
+  std::atomic<bool> audio_stream_active_{false};
   // 摄像头预览状态，供 UI 和后台预览任务共享
   CameraPreviewState camera_preview_;
   // WiFi 运行状态，供事件回调和 UI 查询共享
