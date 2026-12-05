@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 
 #include "app/diagnostics/camera_error.h"
 #include "app/storage/display_storage.h"
@@ -49,6 +50,7 @@ constexpr uint32_t kCameraOutputClearFrameCount =
 constexpr uint32_t kCameraWarmupFrameCount = camera_utils::kWarmupFrameCount;
 constexpr uint32_t kCameraVideoInitFlags =
     ESP_VIDEO_INIT_FLAGS_MIPI_CSI | ESP_VIDEO_INIT_FLAGS_ISP;
+constexpr int kCameraMountCorrectionAngle = 270;
 static_assert(kCameraStartupTimeoutMs >= kCameraSensorReadyPollIntervalMs);
 #if defined(CONFIG_LILYGO_DEVICE_DRIVER_CAMERA_TYPE_SC2336)
 constexpr uint16_t kCameraSensorI2cAddress = 0x30;
@@ -176,8 +178,8 @@ bool TGlassesP4Device::GetCameraRawFrameInfo(CameraPreviewFrameInfo* info) {
 #else
   constexpr uint32_t kRawBpp = 2;
 #endif
-  info->width = camera_preview_.frame_width;
-  info->height = camera_preview_.frame_height;
+  info->width = camera_preview_.frame_height;
+  info->height = camera_preview_.frame_width;
   info->stride = info->width * kRawBpp;
   info->bits_per_pixel = kRawBpp * 8;
   info->data_size = static_cast<size_t>(info->stride) * info->height;
@@ -221,14 +223,57 @@ bool TGlassesP4Device::CopyCameraRawFrame(uint8_t* buffer, size_t buffer_size,
     }
     vTaskDelay(pdMS_TO_TICKS(25));
   }
-  if (!copied && xSemaphoreTake(camera_preview_.output_mutex,
-                                pdMS_TO_TICKS(50)) == pdTRUE) {
-    camera_preview_.raw_capture_buffer = nullptr;
-    camera_preview_.raw_capture_buffer_size = 0;
-    camera_preview_.raw_capture_done = false;
-    xSemaphoreGive(camera_preview_.output_mutex);
+  if (!copied) {
+    if (xSemaphoreTake(camera_preview_.output_mutex, pdMS_TO_TICKS(50)) ==
+        pdTRUE) {
+      camera_preview_.raw_capture_buffer = nullptr;
+      camera_preview_.raw_capture_buffer_size = 0;
+      camera_preview_.raw_capture_done = false;
+      xSemaphoreGive(camera_preview_.output_mutex);
+    }
+    return false;
   }
-  return copied;
+
+  PpaSrmHelper ppa;
+  if (!ppa.Init()) {
+    return false;
+  }
+  const size_t alignment = ppa.CacheLineSize();
+  const size_t aligned_size = AlignUp(info->data_size, alignment);
+  std::unique_ptr<uint8_t, HeapCapsBufferDeleter> rotated_buffer(
+      static_cast<uint8_t*>(heap_caps_aligned_alloc(
+          alignment, aligned_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+  if (!rotated_buffer) {
+    return false;
+  }
+
+  const ppa_srm_color_mode_t color_mode =
+      info->bits_per_pixel == 24 ? PPA_SRM_COLOR_MODE_RGB888
+                                 : PPA_SRM_COLOR_MODE_RGB565;
+  const PpaSrmImageConfig input = {
+      .buffer = buffer,
+      .pic_width = info->height,
+      .pic_height = info->width,
+      .block_width = info->height,
+      .block_height = info->width,
+      .color_mode = color_mode,
+  };
+  const PpaSrmImageConfig output = {
+      .buffer = rotated_buffer.get(),
+      .buffer_size = aligned_size,
+      .pic_width = info->width,
+      .pic_height = info->height,
+      .color_mode = color_mode,
+  };
+  const PpaSrmTransformConfig transform = {
+      .rotation_angle =
+          camera_utils::ToPreviewPpaRotation(kCameraMountCorrectionAngle),
+  };
+  if (!ppa.Transform(input, output, transform)) {
+    return false;
+  }
+  std::memcpy(buffer, rotated_buffer.get(), info->data_size);
+  return true;
 }
 
 void TGlassesP4Device::CameraPreviewTaskEntry(void* context) {
@@ -655,11 +700,13 @@ TGlassesP4Device::InitializeCameraPreviewAttempt(TickType_t startup_tick) {
     return CameraStartupAttemptResult::kStop;
   }
   const size_t bytes_per_pixel = ScreenBitsPerPixel() / 8;
-  camera_preview_.output_rotation_angle =
+  const int display_rotation_angle =
       camera_utils::NormalizePreviewRotationAngle(
           app::GetDisplayPreferences().screen_rotation_angle);
-  const bool output_rotated = camera_preview_.output_rotation_angle == 90 ||
-                              camera_preview_.output_rotation_angle == 270;
+  camera_preview_.output_rotation_angle =
+      (display_rotation_angle + kCameraMountCorrectionAngle) % 360;
+  const bool output_rotated =
+      display_rotation_angle == 90 || display_rotation_angle == 270;
   const uint32_t output_screen_width =
       output_rotated ? ScreenHeight() : ScreenWidth();
   const uint32_t output_screen_height =

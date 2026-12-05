@@ -32,13 +32,8 @@
       "icon_set": "all_used",
       "exclude_icons": [
         "BatteryAndroid0",
-        "Chat",
         "Keyboard",
-        "Devices",
-        "VolumeOff",
-        "Repeat",
-        "RepeatOne",
-        "Shuffle"
+        "Devices"
       ]
     },
     {

@@ -427,10 +427,14 @@ lv_obj_t* CreateAgentView(lv_obj_t* parent, const app::AppEntry& app_entry,
   const int avatar_size = compact ? 46 : 68;
   const int avatar_x = kSidePad + menu_size + 8;
   const int title_x = avatar_x + avatar_size + 12;
-  const auto* title_font = ChatFont<lvgl_font_google_sans_flex_36>();
+  const auto* title_font = compact ? ChatFont<lvgl_font_google_sans_flex_28>()
+                                   : ChatFont<lvgl_font_google_sans_flex_36>();
+  const auto* status_font = compact ? &lvgl_font_google_sans_flex_22
+                                    : &lvgl_font_google_sans_flex_24;
+  const int heading_gap = compact ? 2 : 4;
   const int title_height = lv_font_get_line_height(title_font);
-  const int status_height = lv_font_get_line_height(&lvgl_font_google_sans_flex_24);
-  const int heading_height = title_height + 4 + status_height;
+  const int status_height = lv_font_get_line_height(status_font);
+  const int heading_height = title_height + heading_gap + status_height;
   const int header_height = std::max(menu_size, heading_height);
   state->chat_top = header_y + header_height + 14;
   state->header = FlatContainer(root);
@@ -455,11 +459,10 @@ lv_obj_t* CreateAgentView(lv_obj_t* parent, const app::AppEntry& app_entry,
   lv_obj_set_pos(heading, title_x, (header_height - heading_height) / 2);
   lv_obj_set_size(heading, config.width - title_x - kSidePad, heading_height);
   lv_obj_set_flex_flow(heading, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_row(heading, 4, 0);
+  lv_obj_set_style_pad_row(heading, heading_gap, 0);
   state->title_label = Label(heading, state->title, title_font,
       colors.on_surface);
-  state->status = Label(heading, "Offline", &lvgl_font_google_sans_flex_24,
-      colors.on_surface_variant);
+  state->status = Label(heading, "Offline", status_font, colors.on_surface_variant);
   for (auto* label : {state->title_label, state->status}) {
     lv_obj_set_size(label, lv_pct(100), label == state->title_label ? title_height : status_height);
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);

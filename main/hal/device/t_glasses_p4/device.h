@@ -561,7 +561,7 @@ class TGlassesP4Device final : public ScreenProvider,
   int brightness_percent_ = 0;
   std::atomic<bool> audio_stream_active_{false};
   std::atomic<bool> audio_tone_active_{false};
-  std::atomic<bool> audio_power_enabled_{false};
+  std::atomic<bool> audio_codec_active_{false};
 };
 
 }  // 命名空间 lilygo_box::hal

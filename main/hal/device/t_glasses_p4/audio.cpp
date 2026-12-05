@@ -548,24 +548,19 @@ bool TGlassesP4Device::UpdateAudioCodecOperatingMode() {
   const auto mode = audio_active
                         ? TGlassesP4BoardDriver::Es8389OperatingMode::kActive
                         : TGlassesP4BoardDriver::Es8389OperatingMode::kSleep;
-  const bool waking = audio_active && !audio_power_enabled_.load();
-  if (waking) {
-    if (!driver_.SetAudioPowerEnabled(true)) return false;
-    vTaskDelay(pdMS_TO_TICKS(10));
-  }
+  const bool waking = audio_active && !audio_codec_active_.load();
   if (!driver_.SetEs8389OperatingMode(mode)) {
-    if (audio_active) driver_.SetAudioPowerEnabled(false);
-    audio_power_enabled_.store(false);
+    audio_codec_active_.store(false);
     return false;
   }
+  audio_codec_active_.store(audio_active);
   if (!audio_active) {
-    const bool result = driver_.SetAudioPowerEnabled(false);
-    if (result) audio_power_enabled_.store(false);
-    return result;
+    return true;
   }
-  audio_power_enabled_.store(true);
   // 唤醒时会按板级默认采样率重新打开编解码器的两个句柄。
-  if (waking) speaker_.sample_rate_hz.store(device::es8389::kSampleRate);
+  if (waking) {
+    speaker_.sample_rate_hz.store(device::es8389::kSampleRate);
+  }
   return esp_codec_dev_set_out_vol(driver_.es8389_output_codec_dev(),
                                    speaker_.volume_percent.load()) ==
          ESP_CODEC_DEV_OK;
@@ -584,7 +579,8 @@ bool TGlassesP4Device::Configure(uint32_t sample_rate_hz, uint8_t channel_count,
     return false;
   }
   esp_codec_dev_handle_t output = driver_.es8389_output_codec_dev();
-  if (output == nullptr) {
+  esp_codec_dev_handle_t input = driver_.es8389_input_codec_dev();
+  if (output == nullptr || input == nullptr) {
     return false;
   }
   if (speaker_.sample_rate_hz.load() == sample_rate_hz) {
@@ -601,10 +597,15 @@ bool TGlassesP4Device::Configure(uint32_t sample_rate_hz, uint8_t channel_count,
       .sample_rate = sample_rate_hz,
       .mclk_multiple = device::es8389::kMclkMultiple,
   };
-  if (esp_codec_dev_close(output) != ESP_CODEC_DEV_OK ||
-      esp_codec_dev_open(output, &sample_info) != ESP_CODEC_DEV_OK) {
+  // ES8389 使用全双工配对 I2S 总线，必须先同时关闭收发通道再重配采样率，
+  // 否则对端通道仍占用旧时钟（44100 Hz），导致 16 kHz 语音播放/录音倍速异常。
+  if (esp_codec_dev_close(input) != ESP_CODEC_DEV_OK ||
+      esp_codec_dev_close(output) != ESP_CODEC_DEV_OK ||
+      esp_codec_dev_open(output, &sample_info) != ESP_CODEC_DEV_OK ||
+      esp_codec_dev_open(input, &sample_info) != ESP_CODEC_DEV_OK) {
     return false;
   }
+  esp_codec_dev_set_out_vol(output, speaker_.volume_percent.load());
   speaker_.sample_rate_hz.store(sample_rate_hz);
   return true;
 }
@@ -856,27 +857,6 @@ bool TGlassesP4Device::OpenAudioStream(const AudioStreamConfig& config) {
                  config.bits_per_sample)) {
     CloseAudioStream();
     return false;
-  }
-  if (config.direction != AudioStreamDirection::kPlaybackOnly) {
-    auto input = driver_.es8389_input_codec_dev();
-    if (input == nullptr) {
-      CloseAudioStream();
-      return false;
-    }
-    esp_codec_dev_sample_info_t sample_info = {
-        .bits_per_sample = config.bits_per_sample,
-        .channel = kSpeakerPlaybackChannelCount,
-        .channel_mask =
-            static_cast<uint16_t>(ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) |
-                                  ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1)),
-        .sample_rate = config.sample_rate_hz,
-        .mclk_multiple = device::es8389::kMclkMultiple,
-    };
-    if (esp_codec_dev_close(input) != ESP_CODEC_DEV_OK ||
-        esp_codec_dev_open(input, &sample_info) != ESP_CODEC_DEV_OK) {
-      CloseAudioStream();
-      return false;
-    }
   }
   return true;
 }
