@@ -12,6 +12,7 @@ namespace lilygo_box::app {
 
 enum class DeviceControlField {
   kScreenEnabled,
+  kScreenUnlocked,
   kBrightness,
   kRotation,
   kLockTimeoutSeconds,
@@ -43,6 +44,7 @@ struct DeviceControlState {
   int battery_capacity_minimum_mah = 1;
   int battery_capacity_maximum_mah = 65535;
   bool screen_enabled = true;
+  bool screen_unlocked = true;
   bool sound_enabled = true;
   bool haptic_enabled = true;
   int brightness = 90;

@@ -79,6 +79,7 @@ BLE `connect` 可附带 `appId`（与局域网 `clientId` 相同的 64 位小写
 | 字段 | 目标值 | 行为 |
 | --- | --- | --- |
 | screenEnabled | boolean | 通过锁屏任务执行熄屏或唤醒，不远程解锁 |
+| screenUnlocked | boolean | 使用 screen 能力，通过锁屏任务执行解锁或锁屏；解锁前先唤醒，启动页或首次启动引导期间不解锁，失败返回 unlock_failed；状态仅在已解锁时为 true |
 | brightness | 10–100 整数 | 保存目标亮度；熄屏时保持关闭，唤醒后恢复 |
 | rotation | 0 / 90 / 180 / 270 | 保存并应用显示旋转 |
 | lockTimeoutSeconds | 15 / 30 / 60 / 120 / 300 / 600 / 0 | 保存自动锁屏等待秒数，0 表示永不；不主动解锁或唤醒 |
@@ -93,7 +94,7 @@ BLE `connect` 可附带 `appId`（与局域网 `clientId` 相同的 64 位小写
 
 桌面滑条采用 180ms 尾沿合并，串行提交最新目标，避免每次鼠标事件写入 NVS。结果失败时恢复设备确认值；10 秒未取得结果则结束会话，重新同步后再允许控制。离线保留最近快照，但禁止发送控制，也不在重连时重放旧目标。错误只用于调试输出，当前不添加生产通知。
 
-远程导航使用 `{"v":1,"type":"device.control","requestId":2,"field":"openPage","value":"home"}`。`value` 可以是 `home`，也可以是主屏幕或底部停靠栏目录中的任意应用 ID（包括 `cit`）。空字符串、非字符串或未知 ID 返回 `device.control.ack`，其中 `ok` 为 `false`，`error` 为 `invalid_value`。省略 `requestId` 时由设备分配。`device.control.ack` 中的 `queued: true` 仅表示已入队；使用返回的 `requestId` 发送 `control.poll` 获取执行结果。锁屏、启动界面或首次开机欢迎界面不会被远程导航绕过。
+远程导航使用 `{"v":1,"type":"device.control","requestId":2,"field":"openPage","value":"home"}`。`value` 可以是 `home`，也可以是主屏幕或底部停靠栏目录中的任意应用 ID（包括 `cit`）。空字符串、非字符串或超过命令文本缓冲区容量的 ID 返回 `device.control.ack`，其中 `ok` 为 `false`，`error` 为 `invalid_value`。省略 `requestId` 时由设备分配。`device.control.ack` 中的 `queued: true` 仅表示已入队；使用返回的 `requestId` 发送 `control.poll` 获取执行结果。执行时优先检查锁屏、启动界面和首次开机欢迎界面，受阻时返回 `screen_locked`；未在主屏幕或底部停靠栏目录中找到的 ID（`home` 除外）返回 `unsupported_page`；页面创建失败或 UI 尚未就绪时返回 `page_unavailable`。成功打开（包括目标应用已经打开）时 `ok` 为 `true`，`error` 为空字符串。远程导航不会绕过锁屏、启动界面或首次开机欢迎界面。
 
 网络任务仅校验、入队和返回缓存，不持有会话锁执行硬件操作。屏幕开关和远程导航复用锁屏任务；其他控制由应用主循环执行。投屏等大数据功能需另设资源限制，不能塞入当前 1024 字节控制消息。
 

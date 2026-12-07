@@ -3258,29 +3258,38 @@ bool UiManager::CreateActiveAppView(const app::AppEntry& app_entry) {
   return true;
 }
 
-bool UiManager::OpenAppById(const char* app_id) {
+UiManager::OpenAppResult UiManager::OpenAppById(const char* app_id) {
   if (startup_screen_ != nullptr || first_boot_welcome_screen_ != nullptr ||
-      lock_screen_ != nullptr || root_screen_ == nullptr ||
-      launcher_container_ == nullptr || app_id == nullptr || app_id[0] == '\0') {
-    return false;
+      lock_screen_ != nullptr) {
+    return OpenAppResult::kScreenLocked;
+  }
+  if (app_id == nullptr || app_id[0] == '\0') {
+    return OpenAppResult::kUnsupportedPage;
   }
   if (std::strcmp(app_id, "home") == 0) {
+    if (root_screen_ == nullptr || launcher_container_ == nullptr) {
+      return OpenAppResult::kPageUnavailable;
+    }
     ShowLauncher();
-    return true;
+    return OpenAppResult::kOpened;
   }
   for (const auto* catalog :
       {&app::GetHomeAppCatalog(), &app::GetDockAppCatalog()}) {
     for (size_t index = 0; index < catalog->entry_count; ++index) {
       const auto& entry = catalog->entries[index];
       if (entry.id == nullptr || std::strcmp(entry.id, app_id) != 0) continue;
+      if (root_screen_ == nullptr || launcher_container_ == nullptr) {
+        return OpenAppResult::kPageUnavailable;
+      }
       if (active_view_container_ != nullptr) {
-        if (active_app_entry_ == &entry) return true;
+        if (active_app_entry_ == &entry) return OpenAppResult::kOpened;
         ShowLauncher();
       }
-      return ShowAppView(entry);
+      return ShowAppView(entry) ? OpenAppResult::kOpened
+                                : OpenAppResult::kPageUnavailable;
     }
   }
-  return false;
+  return OpenAppResult::kUnsupportedPage;
 }
 
 bool UiManager::ShowAppView(const app::AppEntry& app_entry) {

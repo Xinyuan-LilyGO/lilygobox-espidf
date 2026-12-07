@@ -50,7 +50,14 @@ class UiManager final {
  public:
   UiManager() = default;
 
-  bool OpenAppById(const char* app_id);
+  enum class OpenAppResult {
+    kOpened,
+    kScreenLocked,
+    kUnsupportedPage,
+    kPageUnavailable,
+  };
+
+  OpenAppResult OpenAppById(const char* app_id);
 
   /**
    * @brief 初始化 launcher 和根屏幕 UI

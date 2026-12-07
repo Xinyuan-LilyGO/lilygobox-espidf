@@ -13,7 +13,6 @@
 #include <vector>
 
 #include "app/agent_chat.h"
-#include "app/app_catalog.h"
 #include "app/camera_snapshot.h"
 #include "app/connection_tls.h"
 #include "app/device_control.h"
@@ -714,6 +713,7 @@ void AddControlState(cJSON* reply) {
   cJSON_AddNumberToObject(state, "batteryCapacityMaximumMah",
                           source.battery_capacity_maximum_mah);
   cJSON_AddBoolToObject(state, "screenEnabled", source.screen_enabled);
+  cJSON_AddBoolToObject(state, "screenUnlocked", source.screen_unlocked);
   cJSON_AddBoolToObject(state, "soundEnabled", source.sound_enabled);
   cJSON_AddBoolToObject(state, "hapticEnabled", source.haptic_enabled);
   cJSON_AddNumberToObject(state, "brightness", source.brightness);
@@ -794,6 +794,10 @@ bool ParseControlCommand(const cJSON* input, DeviceControlCommand* command) {
     command->field = DeviceControlField::kScreenEnabled;
     boolean = true;
     supported = g_control_state.screen_supported;
+  } else if (std::strcmp(field, "screenUnlocked") == 0) {
+    command->field = DeviceControlField::kScreenUnlocked;
+    boolean = true;
+    supported = g_control_state.screen_supported;
   } else if (std::strcmp(field, "brightness") == 0) {
     command->field = DeviceControlField::kBrightness;
     minimum = 10;
@@ -847,23 +851,12 @@ bool ParseControlCommand(const cJSON* input, DeviceControlCommand* command) {
   return true;
 }
 
-bool IsTopLevelPage(const char* page) {
-  if (page == nullptr || page[0] == '\0') return false;
-  if (std::strcmp(page, "home") == 0) return true;
-  for (const auto* catalog : {&GetHomeAppCatalog(), &GetDockAppCatalog()}) {
-    for (size_t index = 0; index < catalog->entry_count; ++index) {
-      const auto& entry = catalog->entries[index];
-      if (entry.id != nullptr && std::strcmp(entry.id, page) == 0) return true;
-    }
-  }
-  return false;
-}
-
 bool ParseOpenPageCommand(const cJSON* input, const char* json, size_t length,
                           DeviceControlCommand* command) {
   if (std::strcmp(StringField(input, "field"), "openPage") != 0) return false;
   const char* page = StringField(input, "value");
-  if (!IsTopLevelPage(page) || std::memchr(json, '\0', length))
+  if (page[0] == '\0' || std::strlen(page) >= sizeof(command->text) ||
+      std::memchr(json, '\0', length))
     return false;
   while (const char* escape = std::strchr(json, '\\')) {
     if (std::strncmp(escape, "\\u0000", 6) == 0) return false;
@@ -1904,6 +1897,7 @@ bool TakeDeviceControlCommand(bool screen_task, DeviceControlCommand* command) {
   }
   if (screen_task !=
       (session->control.field == DeviceControlField::kScreenEnabled ||
+       session->control.field == DeviceControlField::kScreenUnlocked ||
        session->control.field == DeviceControlField::kOpenPage))
     return false;
   *command = session->control;

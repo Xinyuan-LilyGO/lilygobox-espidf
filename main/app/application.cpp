@@ -2569,6 +2569,7 @@ bool Application::LockScreenNow() {
       "Immediate screen lock completed (display asleep)\n");
   screen_lock_state_.store(ScreenLockState::kAsleep);
   screen_lock_transition_in_progress_.store(false);
+  PublishDeviceState();
   return true;
 }
 
@@ -2694,6 +2695,7 @@ bool Application::WakeScreenFromLock() {
   LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
       "Lock screen wake success (brightness: %d%%)\n",
       current_screen_brightness_percent_.load());
+  PublishDeviceState();
   return true;
 }
 
@@ -3021,6 +3023,7 @@ bool Application::SleepLockScreenNow() {
   screen_lock_transition_in_progress_.store(false);
   LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
       "Lock screen sleep success (reason: double tap)\n");
+  PublishDeviceState();
   return true;
 }
 
@@ -3259,6 +3262,7 @@ void Application::UnlockScreen() {
   lvgl_port_.Unlock();
   lvgl_port_.SetInputBlocked(false);
   screen_lock_state_.store(ScreenLockState::kUnlocked);
+  PublishDeviceState();
 }
 
 bool Application::IsUnlockSwipe(
@@ -3564,6 +3568,8 @@ void Application::PublishDeviceState() {
   state.volume = sound.volume_percent;
   state.haptic_strength = haptic.strength_percent;
   state.screen_enabled = !screen_off_confirmed_.load();
+  state.screen_unlocked =
+      screen_lock_state_.load() == ScreenLockState::kUnlocked;
   state.sound_enabled =
       state.audio_supported && device_provider_context_.audio->SpeakerEnabled();
   state.haptic_enabled = haptic.enabled;
@@ -3584,11 +3590,26 @@ bool Application::ProcessDeviceControl(bool screen_task) {
   switch (command.field) {
     case app::DeviceControlField::kOpenPage: {
       lvgl_port_.Lock();
-      const bool opened = screen_lock_state_.load() == ScreenLockState::kUnlocked &&
-                          ui_manager_.OpenAppById(command.text);
+      const auto result = screen_lock_state_.load() != ScreenLockState::kUnlocked
+                              ? ui::UiManager::OpenAppResult::kScreenLocked
+                              : ui_manager_.OpenAppById(command.text);
       lvgl_port_.Unlock();
-      app::CompleteDeviceControlCommand(command, opened ? "" : "page_unavailable");
-      return opened;
+      switch (result) {
+        case ui::UiManager::OpenAppResult::kOpened:
+          error = "";
+          break;
+        case ui::UiManager::OpenAppResult::kScreenLocked:
+          error = "screen_locked";
+          break;
+        case ui::UiManager::OpenAppResult::kUnsupportedPage:
+          error = "unsupported_page";
+          break;
+        case ui::UiManager::OpenAppResult::kPageUnavailable:
+          error = "page_unavailable";
+          break;
+      }
+      app::CompleteDeviceControlCommand(command, error);
+      return result == ui::UiManager::OpenAppResult::kOpened;
     }
     case app::DeviceControlField::kDeviceName:
       LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
@@ -3636,6 +3657,30 @@ bool Application::ProcessDeviceControl(bool screen_task) {
                                                        : SleepLockScreenNow());
       }
       if (success) error = "";
+      break;
+    }
+    case app::DeviceControlField::kScreenUnlocked: {
+      if (command.value != 0) {
+        if (screen_lock_state_.load() == ScreenLockState::kAsleep &&
+            !WakeScreenFromLock()) {
+          error = "unlock_failed";
+          break;
+        }
+        lvgl_port_.Lock();
+        const bool can_unlock = !ui_manager_.IsStartupScreenActive() &&
+                                !ui_manager_.IsFirstBootWelcomeActive();
+        lvgl_port_.Unlock();
+        if (screen_lock_state_.load() != ScreenLockState::kUnlocked &&
+            can_unlock) {
+          UnlockScreen();
+        }
+        error = screen_lock_state_.load() == ScreenLockState::kUnlocked
+                    ? ""
+                    : "unlock_failed";
+      } else if (screen_lock_state_.load() != ScreenLockState::kUnlocked ||
+                 LockScreenNow()) {
+        error = "";
+      }
       break;
     }
     case app::DeviceControlField::kBrightness: {
@@ -3734,6 +3779,7 @@ bool Application::ProcessDeviceControl(bool screen_task) {
   PublishDeviceState();
   // 硬件操作完成后再锁定 UI，同步打开中的设置页面，不能在 UI 锁内等待音频。
   if (command.field != app::DeviceControlField::kScreenEnabled &&
+      command.field != app::DeviceControlField::kScreenUnlocked &&
       command.field != app::DeviceControlField::kRotation) {
     lvgl_port_.Lock();
     ui_manager_.RefreshActiveSettingsControls();
