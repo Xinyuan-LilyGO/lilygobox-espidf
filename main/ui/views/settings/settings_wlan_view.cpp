@@ -6,6 +6,7 @@
 #include <cstring>
 #include <new>
 
+#include "app/ble_provisioning.h"
 #include "app/network_monitor.h"
 #include "app/storage/wifi_storage.h"
 #include "app/wifi_manager.h"
@@ -28,7 +29,6 @@ namespace {
 app::WifiSavedNetwork g_wifi_saved_networks[app::kWifiSavedNetworkCapacity] =
     {};
 size_t g_wifi_saved_network_count = 0;
-bool g_wifi_saved_networks_loaded = false;
 
 /**
  * @brief 关闭 WLAN 详情页并释放页面资源
@@ -567,6 +567,7 @@ void WifiSwitchValueChangedEventCallback(lv_event_t* event) {
   if (lv_obj_has_state(target, LV_STATE_CHECKED)) {
     state->wifi_enabled_requested = true;
     SaveWifiPreferences(state);
+    app::StartAutoBleProvisioning();
     RequestWifiScan(state);
   } else {
     state->wifi_enabled_requested = false;
@@ -1080,7 +1081,7 @@ void SaveWifiPreferences(const SettingsViewState* state) {
     return;
   }
 
-  app::WifiPreferences preferences;
+  app::WifiPreferences preferences = app::GetWifiPreferences();
   preferences.enabled_requested = state->wifi_enabled_requested;
   app::UpdateWifiPreferences(preferences);
 }
@@ -1089,12 +1090,10 @@ void SaveWifiPreferences(const SettingsViewState* state) {
  * @brief 从长期 RAM 缓存加载运行期 WLAN 凭据
  */
 void LoadSavedWifiNetworksFromCache() {
-  if (g_wifi_saved_networks_loaded) {
-    return;
-  }
+  size_t count = 0;
   if (app::GetWifiSavedNetworks(g_wifi_saved_networks,
-          app::kWifiSavedNetworkCapacity, &g_wifi_saved_network_count)) {
-    g_wifi_saved_networks_loaded = true;
+          app::kWifiSavedNetworkCapacity, &count)) {
+    g_wifi_saved_network_count = count;
   }
 }
 
@@ -1110,9 +1109,8 @@ void LoadWifiPreferencesFromCache(
   }
 
   const app::WifiPreferences preferences = app::GetWifiPreferences();
-  state->wifi_enabled_requested = app::HasWifiPreferences()
-                                      ? preferences.enabled_requested
-                                      : fallback_enabled;
+  state->wifi_enabled_requested = preferences.enabled_requested ||
+      (!app::HasWifiPreferences() && fallback_enabled);
 }
 
 app::WifiSavedNetwork* FindSavedWifiNetwork(const char* ssid) {
@@ -2537,6 +2535,17 @@ bool BuildWifiAdvancedContent(lv_obj_t* parent, SettingsViewState* state) {
     return false;
   }
   y += kWifiSectionHeight;
+  if (!CreateSwitchRow(parent, "Auto BLE provisioning", y, state->config.width,
+          app::GetWifiPreferences().auto_ble_provisioning,
+          [](lv_event_t* event) {
+            auto* target = lv_event_get_target_obj(event);
+            app::SetAutoBleProvisioningEnabled(
+                lv_obj_has_state(target, LV_STATE_CHECKED));
+          }, state, true, nullptr,
+          "Auto-start BLE Wi-Fi setup when offline")) {
+    return false;
+  }
+  y += kBasicSwitchRowWithSubtitleHeight;
   return CreateWifiOptionRow(
       parent, state, "Manage saved networks", y, state->config.width);
 }
@@ -2548,6 +2557,7 @@ bool BuildWifiAdvancedContent(lv_obj_t* parent, SettingsViewState* state) {
  * @return 创建成功返回 true，否则返回 false
  */
 bool BuildWifiSavedNetworksContent(lv_obj_t* parent, SettingsViewState* state) {
+  LoadSavedWifiNetworksFromCache();
   hal::WifiScanStatus scan_status;
   ReadWifiSnapshots(state->config, nullptr, &scan_status);
   SyncSavedWifiNetworksWithScan(scan_status);
@@ -3400,6 +3410,13 @@ void RefreshWifiPage(SettingsViewState* state, bool force) {
     return;
   }
 
+  const bool enabled = app::GetWifiPreferences().enabled_requested;
+  if (state->wifi_enabled_requested != enabled) {
+    state->wifi_enabled_requested = enabled;
+    UpdateSettingsWifiValue(state);
+    force = true;
+  }
+
   hal::WifiStatus status;
   hal::WifiScanStatus scan_status;
   ReadWifiSnapshots(state->config, &status, &scan_status);
@@ -3413,6 +3430,7 @@ void RefreshWifiPage(SettingsViewState* state, bool force) {
   }
 
   state->wifi_refresh_key = refresh_key;
+  LoadSavedWifiNetworksFromCache();
   state->wifi_refresh_force = false;
   state->wifi_action_count = 0;
   state->wifi_connected_signal_icon = nullptr;

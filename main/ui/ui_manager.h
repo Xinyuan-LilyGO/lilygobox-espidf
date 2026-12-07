@@ -514,6 +514,7 @@ class UiManager final {
    * @brief 刷新全局应用连接确认框，锁屏和启动期间不展示
    */
   void RefreshAppConnectionPrompt();
+  void RefreshBleProvisioningPrompt();
 
   /**
    * @brief 刷新局域网固件传输及重启安装底部弹窗
@@ -658,8 +659,10 @@ class UiManager final {
   lv_obj_t* power_menu_ = nullptr;
   PromptDialogState keyboard_expansion_unavailable_prompt_;
   PromptDialogState app_connection_prompt_;
+  PromptDialogState ble_provisioning_prompt_;
   PromptDialogState local_firmware_prompt_;
   uint32_t app_connection_request_ = 0;
+  uint32_t ble_provisioning_request_ = 0;
   VolumeOverlay volume_overlay_;
   int startup_progress_percent_ = 0;
   int startup_progress_target_percent_ = 0;

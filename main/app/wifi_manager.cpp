@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 
+#include "app/ble_provisioning.h"
 #include "app/storage/wifi_storage.h"
 #include "base/logger.h"
 #include "esp_wifi.h"
@@ -120,12 +122,8 @@ bool WaitForWifiDriverReady(
  */
 WifiScanFilterResult WaitForWifiScan(hal::WifiProvider* wifi,
     const WifiAutoConnectOptions& options, hal::WifiScanStatus* scan_status) {
-  if (wifi == nullptr || scan_status == nullptr ||
-      !wifi->ReadWifiScanStatus(scan_status)) {
-    return WifiScanFilterResult::kUnavailable;
-  }
-  const uint32_t initial_generation = scan_status->generation;
-  if (!wifi->StartWifiScan()) {
+  uint32_t initial_generation = 0;
+  if (scan_status == nullptr || !BeginWifiScan(wifi, &initial_generation)) {
     return WifiScanFilterResult::kUnavailable;
   }
 
@@ -276,7 +274,48 @@ void SetWifiAutoConnectPaused(bool paused) {
   g_wifi_auto_connect_paused.store(paused);
 }
 
-bool IsWifiAutoConnectPaused() { return g_wifi_auto_connect_paused.load(); }
+bool IsWifiAutoConnectPaused() {
+  return g_wifi_auto_connect_paused.load() || IsBleProvisioningClientApproved();
+}
+
+bool BeginWifiScan(hal::WifiProvider* wifi, uint32_t* generation) {
+  hal::WifiScanStatus scan;
+  if (wifi == nullptr || generation == nullptr ||
+      !wifi->ReadWifiScanStatus(&scan)) {
+    return false;
+  }
+  *generation = scan.generation;
+  return scan.scan_running || wifi->StartWifiScan();
+}
+
+bool SaveProvisionedWifiNetwork(const char* ssid, const char* password,
+    const hal::WifiStatus& status) {
+  WifiSavedNetwork networks[kWifiSavedNetworkCapacity];
+  size_t count = 0;
+  if (!GetWifiSavedNetworks(networks, kWifiSavedNetworkCapacity, &count)) {
+    return false;
+  }
+  size_t index = 0;
+  while (index < count && std::strcmp(networks[index].ssid, ssid) != 0) {
+    ++index;
+  }
+  if (index == count && count < kWifiSavedNetworkCapacity) {
+    ++count;
+  }
+  index = std::min(index, count - 1);
+  std::move_backward(networks, networks + index, networks + index + 1);
+  networks[0] = {};
+  std::snprintf(networks[0].ssid, sizeof(networks[0].ssid), "%s", ssid);
+  std::snprintf(networks[0].password, sizeof(networks[0].password), "%s",
+      password);
+  networks[0].secure = password[0] != '\0';
+  networks[0].is_5g = status.channel > 14;
+  networks[0].rssi = status.rssi;
+  WifiPreferences preferences = GetWifiPreferences();
+  preferences.enabled_requested = true;
+  return UpdateWifiSavedNetworks(networks, count) &&
+         UpdateWifiPreferences(preferences);
+}
 
 WifiAutoConnectResult TryStartWifiAutoConnect(
     hal::WifiProvider* wifi, const WifiAutoConnectOptions& options) {

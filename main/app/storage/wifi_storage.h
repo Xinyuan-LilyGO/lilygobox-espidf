@@ -32,7 +32,8 @@ struct WifiSavedNetwork {
 // WLAN 用户偏好仅保存全局开关，自动连接由每个保存网络独立控制。
 struct WifiPreferences {
   // 用户期望的 WLAN 开关状态。
-  bool enabled_requested = false;
+  bool enabled_requested = true;
+  bool auto_ble_provisioning = true;
 };
 
 /**

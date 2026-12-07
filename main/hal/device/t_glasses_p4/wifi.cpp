@@ -9,6 +9,7 @@
 #include <memory>
 #include <new>
 
+#include "app/ble_provisioning.h"
 #include "base/logger.h"
 #include "base/memory.h"
 #include "base/task.h"
@@ -81,6 +82,7 @@ bool SetWifiCoprocessorPowerEnabled(TGlassesP4BoardDriver& driver,
 
 bool TGlassesP4Device::SetWifiEnabled(bool enabled) {
   if (!enabled) {
+    app::StopBleProvisioningForWifiShutdown();
     wifi_time_test_.requested.store(false);
     wifi_.connect_cancel_requested.store(true);
     wifi_.stop_requested.store(true);

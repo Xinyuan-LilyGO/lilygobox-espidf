@@ -367,7 +367,9 @@ lv_obj_t* ShowPromptDialog(lv_obj_t* parent, PromptDialogState* state,
     const int subtitle_bottom =
         lv_obj_get_y(subtitle) + lv_obj_get_height(subtitle);
     body_y = config.fit_text_content
-                 ? subtitle_bottom + config.action_bottom_padding
+                 ? subtitle_bottom + (config.body_min_height > 0
+                         ? config.subtitle_body_gap
+                         : config.action_bottom_padding)
                  : std::max(body_y, subtitle_bottom + config.subtitle_body_gap);
   }
 
@@ -508,7 +510,9 @@ lv_obj_t* UpdatePromptDialog(
     const int subtitle_bottom = lv_obj_get_y(state->subtitle_label) +
                                 lv_obj_get_height(state->subtitle_label);
     body_y = config.fit_text_content
-                 ? subtitle_bottom + config.action_bottom_padding
+                 ? subtitle_bottom + (config.body_min_height > 0
+                         ? config.subtitle_body_gap
+                         : config.action_bottom_padding)
                  : std::max(body_y, subtitle_bottom + config.subtitle_body_gap);
   }
 

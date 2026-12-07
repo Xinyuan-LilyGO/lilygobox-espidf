@@ -14,6 +14,7 @@
 #include <ctime>
 
 #include "app/app_connection.h"
+#include "app/ble_provisioning.h"
 #include "app/firmware_update_manager.h"
 #include "app/network_monitor.h"
 #include "app/storage/battery_storage.h"
@@ -716,6 +717,12 @@ bool Application::Init() {
   }
   app::InitStorage(device_provider_context_.capabilities.supported_radio_chips,
       primary_radio_chip);
+  if (device_provider_context_.wifi != nullptr &&
+      !app::InitializeBleProvisioning(device_provider_context_.wifi,
+          device_provider_context_.device_info)) {
+    LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
+        "Initialize BLE provisioning failed\n");
+  }
   if (!app::NetworkMonitor::Instance().Initialize(
           device_provider_context_.wifi)) {
     LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
@@ -852,6 +859,7 @@ bool Application::Init() {
   lvgl_port_.Unlock();
 
   if (device_provider_context_.wifi != nullptr) {
+    app::StartAutoBleProvisioning();
     const BaseType_t task_result = tasks::CreateInternal(StartupWifiAutoConnectTaskEntry,
         "wifi_auto", kStartupWifiAutoConnectTaskStackBytes, this,
         kStartupWifiAutoConnectTaskPriority, nullptr);

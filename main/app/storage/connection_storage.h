@@ -18,7 +18,7 @@ struct AppCredential {
 };
 
 struct ConnectionPreferences {
-  bool enabled = false;
+  bool enabled = true;
   size_t count = 0;
   // 数组顺序即自动连接优先级，最前面的应用优先。
   AppCredential clients[kAppCredentialCapacity] = {};

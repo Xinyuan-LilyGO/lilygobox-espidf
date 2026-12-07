@@ -32,6 +32,7 @@ enum class WifiPreferencesField : uint16_t {
   kEnabledRequested = 1,
   // 旧版只允许一个自动连接目标，仅用于迁移已有数据。
   kLegacyAutoConnectSsid = 2,
+  kAutoBleProvisioning = 3,
 };
 
 enum class WifiSavedNetworksField : uint16_t {
@@ -91,6 +92,7 @@ void CopyBoundedString(char (&destination)[Capacity], const char* source) {
 WifiPreferences NormalizeWifiPreferences(const WifiPreferences& source) {
   WifiPreferences normalized;
   normalized.enabled_requested = source.enabled_requested;
+  normalized.auto_ble_provisioning = source.auto_ble_provisioning;
   return normalized;
 }
 
@@ -124,7 +126,8 @@ void MakeWifiSavedNetworks(
 
 bool AreWifiPreferencesEqual(
     const WifiPreferences& left, const WifiPreferences& right) {
-  return left.enabled_requested == right.enabled_requested;
+  return left.enabled_requested == right.enabled_requested &&
+         left.auto_ble_provisioning == right.auto_ble_provisioning;
 }
 
 bool AreWifiPreferenceStatesEqual(
@@ -163,6 +166,9 @@ bool EncodeWifiPreferences(const WifiPreferences& preferences, uint8_t* output,
   return writer.WriteBool(
              static_cast<uint16_t>(WifiPreferencesField::kEnabledRequested),
              normalized.enabled_requested) &&
+         writer.WriteBool(
+             static_cast<uint16_t>(WifiPreferencesField::kAutoBleProvisioning),
+             normalized.auto_ble_provisioning) &&
          writer.Finalize(encoded_size);
 }
 
@@ -196,6 +202,11 @@ bool DecodeWifiPreferences(const storage::TlvBuffer& buffer,
       case WifiPreferencesField::kLegacyAutoConnectSsid:
         if (!field.CopyString(
                 legacy_auto_connect_ssid, legacy_auto_connect_ssid_size)) {
+          return false;
+        }
+        break;
+      case WifiPreferencesField::kAutoBleProvisioning:
+        if (!field.ReadBool(&decoded.auto_ble_provisioning)) {
           return false;
         }
         break;

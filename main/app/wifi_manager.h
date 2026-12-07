@@ -53,6 +53,10 @@ void SetWifiAutoConnectPaused(bool paused);
  */
 bool IsWifiAutoConnectPaused();
 
+bool BeginWifiScan(hal::WifiProvider* wifi, uint32_t* generation);
+bool SaveProvisionedWifiNetwork(const char* ssid, const char* password,
+    const hal::WifiStatus& status);
+
 /**
  * @brief 扫描并按已保存列表的优先顺序尝试可见的自动连接网络
  * @param wifi WiFi 状态和控制提供者

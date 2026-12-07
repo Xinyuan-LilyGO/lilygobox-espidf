@@ -60,6 +60,7 @@ idf_component_register(
         ${ethernet_requires}
         app_update
         bootloader_support
+        bt
         esp_app_format
         esp_common
         esp_audio_codec

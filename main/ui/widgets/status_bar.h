@@ -54,6 +54,12 @@ class StatusBar final {
   void SetAppConnected(bool connected);
 
   /**
+   * @brief 设置蓝牙配网活动状态图标
+   * @param active 蓝牙配网是否处于活动状态
+   */
+  void SetBluetoothActive(bool active);
+
+  /**
    * @brief 获取状态栏对象
    * @return 状态栏对象指针
    */
@@ -81,6 +87,7 @@ class StatusBar final {
   lv_obj_t* time_label_ = nullptr;
   lv_obj_t* keyboard_expansion_label_ = nullptr;
   lv_obj_t* app_connection_label_ = nullptr;
+  lv_obj_t* bluetooth_label_ = nullptr;
   lv_obj_t* wifi_label_ = nullptr;
   lv_obj_t* battery_management_label_ = nullptr;
   lv_obj_t* battery_management_fill_ = nullptr;
@@ -97,6 +104,7 @@ class StatusBar final {
   bool battery_management_fast_charging_ = false;
   bool keyboard_expansion_connected_ = false;
   bool app_connected_ = false;
+  bool bluetooth_active_ = false;
   bool wifi_connected_ = false;
   bool wifi_internet_unavailable_ = false;
 };

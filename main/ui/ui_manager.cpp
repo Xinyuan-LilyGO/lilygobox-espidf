@@ -11,6 +11,7 @@
 
 #include "app/app_catalog.h"
 #include "app/app_connection.h"
+#include "app/ble_provisioning.h"
 #include "app/firmware_update_manager.h"
 #include "app/network_monitor.h"
 #include "app/storage/input_method_storage.h"
@@ -212,6 +213,23 @@ PromptDialogConfig SystemPromptConfig(int width, int height) {
   config.title_text_align = LV_TEXT_ALIGN_CENTER;
   config.subtitle_text_align = LV_TEXT_ALIGN_CENTER;
   return config;
+}
+
+bool ShowPairingPinPrompt(lv_obj_t* parent, PromptDialogState* state,
+                          PromptDialogConfig config, const char* pin) {
+  config.subtitle_body_gap = 16;
+  config.body_min_height = 88;
+  config.confirm_text = nullptr;
+  lv_obj_t* body = ShowPromptDialog(parent, state, config);
+  if (body == nullptr) return false;
+  lv_obj_t* label = lv_label_create(body);
+  char pin_text[8] = {};
+  std::snprintf(pin_text, sizeof(pin_text), "%.3s %.3s", pin, pin + 3);
+  lv_label_set_text(label, pin_text);
+  SetTextStyle(label, lv_color_hex(theme::ActiveThemeColors().on_surface),
+               &lvgl_font_google_sans_flex_64);
+  lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 0);
+  return true;
 }
 
 /**
@@ -1803,6 +1821,8 @@ void UiManager::RelayoutForScreenSize() {
   // 旋转后用新的屏幕尺寸重新展示待确认请求。
   ClosePromptDialog(&app_connection_prompt_);
   app_connection_request_ = 0;
+  ClosePromptDialog(&ble_provisioning_prompt_);
+  ble_provisioning_request_ = 0;
   ClosePromptDialog(&local_firmware_prompt_);
   layout_width_ = new_width;
   layout_height_ = new_height;
@@ -2200,6 +2220,7 @@ lv_obj_t* UiManager::CreateClockGroup(lv_obj_t* parent) {
 
 void UiManager::RefreshSystemStatus() {
   RefreshAppConnectionPrompt();
+  RefreshBleProvisioningPrompt();
   RefreshLocalFirmwarePrompt();
   system_status_cache_.RefreshSystemStatus();
   if (system_status_cache_.rtc_status_valid()) {
@@ -2322,33 +2343,60 @@ void UiManager::RefreshAppConnectionPrompt() {
   const auto status = app::ReadAppConnectionStatus();
   // connected 仅在认证完成并成功发送就绪响应后置位，不以 Wi-Fi/待确认代替。
   status_bar_.SetAppConnected(status.connected);
-  if (!status.pending || lock_screen_ != nullptr || startup_screen_ != nullptr ||
+  const bool blocked = root_screen_ == nullptr || lock_screen_ != nullptr ||
+      startup_screen_ != nullptr ||
       first_boot_welcome_screen_ != nullptr || power_menu_ != nullptr ||
-      app::FirmwareUpdateManager::Instance().IsLocalUpdateActive()) {
+      app::FirmwareUpdateManager::Instance().IsLocalUpdateActive();
+  if (blocked || !status.pending || app_connection_request_ != status.request_id) {
     ClosePromptDialog(&app_connection_prompt_);
     app_connection_request_ = 0;
-    return;
   }
-  if (root_screen_ == nullptr || IsPromptDialogVisible(&app_connection_prompt_) ||
-      IsPromptDialogVisible(&keyboard_expansion_unavailable_prompt_) ||
-      app_connection_request_ == status.request_id) return;
-  char subtitle[128] = {};
-  std::snprintf(subtitle, sizeof(subtitle), "Allow %s to connect?", status.client_name);
+  if (blocked || !status.pending || IsPromptDialogVisible(&app_connection_prompt_) ||
+      IsPromptDialogVisible(&ble_provisioning_prompt_) ||
+      IsPromptDialogVisible(&keyboard_expansion_unavailable_prompt_)) return;
   auto config = SystemPromptConfig(LayoutWidth(), LayoutHeight());
-  config.title = "Connect to LilygoBox?";
-  config.subtitle = subtitle;
-  config.confirm_text = "Allow";
+  config.title = "App Pairing PIN";
+  config.subtitle = "Enter this PIN in the app to connect.";
   config.callback_context = this;
-  config.confirm_callback = [](void* context) {
-    auto* self = static_cast<UiManager*>(context);
-    app::ConfirmAppConnection(self->app_connection_request_, true);
-  };
   config.cancel_callback = [](void* context) {
     auto* self = static_cast<UiManager*>(context);
-    app::ConfirmAppConnection(self->app_connection_request_, false);
+    app::CancelAppConnection(self->app_connection_request_);
   };
-  if (ShowPromptDialog(root_screen_, &app_connection_prompt_, config) != nullptr) {
+  if (ShowPairingPinPrompt(root_screen_, &app_connection_prompt_, config,
+                            status.pairing_pin)) {
     app_connection_request_ = status.request_id;
+  }
+}
+
+void UiManager::RefreshBleProvisioningPrompt() {
+  status_bar_.SetBluetoothActive(app::IsBleProvisioningActive());
+  char pin[7]{};
+  const uint32_t request_id = app::ReadBleProvisioningApprovalRequest(pin, sizeof(pin));
+  const bool blocked = root_screen_ == nullptr || lock_screen_ != nullptr ||
+      startup_screen_ != nullptr || first_boot_welcome_screen_ != nullptr ||
+      power_menu_ != nullptr ||
+      app::FirmwareUpdateManager::Instance().IsLocalUpdateActive();
+  app::SetBleProvisioningApprovalAvailable(!blocked);
+  if (blocked || request_id != ble_provisioning_request_) {
+    ClosePromptDialog(&ble_provisioning_prompt_);
+    ble_provisioning_request_ = 0;
+  }
+  if (blocked || request_id == 0 ||
+      IsPromptDialogVisible(&ble_provisioning_prompt_) ||
+      IsPromptDialogVisible(&app_connection_prompt_) ||
+      IsPromptDialogVisible(&keyboard_expansion_unavailable_prompt_)) {
+    return;
+  }
+  auto config = SystemPromptConfig(LayoutWidth(), LayoutHeight());
+  config.title = "BLE Pairing PIN";
+  config.subtitle = "Enter this PIN in the app to allow Wi-Fi setup.";
+  config.callback_context = this;
+  config.cancel_callback = [](void* context) {
+    auto* self = static_cast<UiManager*>(context);
+    app::ConfirmBleProvisioning(self->ble_provisioning_request_, false);
+  };
+  if (ShowPairingPinPrompt(root_screen_, &ble_provisioning_prompt_, config, pin)) {
+    ble_provisioning_request_ = request_id;
   }
 }
 
@@ -3058,6 +3106,7 @@ void UiManager::DestroyStartupScreen() {
   startup_progress_target_percent_ = 0;
   startup_progress_pending_percent_ = 0;
   startup_progress_animating_ = false;
+  if (!relayouting_) RefreshBleProvisioningPrompt();
 }
 
 bool UiManager::CreateFirstBootWelcomeScreen() {
@@ -3115,6 +3164,7 @@ void UiManager::DestroyFirstBootWelcomeScreen() {
   SetStatusBarTextColor(theme::FixedColors().status_bar_text);
   SetStatusBarVisible(true);
   status_bar_.MoveToTop();
+  if (!relayouting_) RefreshBleProvisioningPrompt();
 }
 
 bool UiManager::CompleteFirstBootWelcome() {
@@ -3287,6 +3337,7 @@ void UiManager::ShowLauncher() {
 }
 
 void UiManager::NotifyLockScreenVisibilityChanged(bool visible) {
+  RefreshBleProvisioningPrompt();
   if (active_view_lock_screen_callback_) {
     active_view_lock_screen_callback_(visible);
   }

@@ -10,6 +10,7 @@
 #include <memory>
 #include <new>
 
+#include "app/ble_provisioning.h"
 #include "base/logger.h"
 #include "base/task.h"
 #include "base/memory.h"
@@ -77,6 +78,7 @@ bool SetWifiCoprocessorPowerEnabled(
 
 bool TDisplayP4AirDevice::SetWifiEnabled(bool enabled) {
   if (!enabled) {
+    app::StopBleProvisioningForWifiShutdown();
     wifi_time_test_.requested.store(false);
     wifi_.connect_cancel_requested.store(true);
     wifi_.stop_requested.store(true);

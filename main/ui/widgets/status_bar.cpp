@@ -237,7 +237,7 @@ void UpdateBatteryFill(
  * @param battery_management 电池图标
  */
 void AlignConnectivityIcons(lv_obj_t* keyboard_expansion,
-    lv_obj_t* app_connection, lv_obj_t* wifi,
+    lv_obj_t* app_connection, lv_obj_t* bluetooth, lv_obj_t* wifi,
     lv_obj_t* battery_management) {
   if (wifi == nullptr || battery_management == nullptr) {
     return;
@@ -258,6 +258,20 @@ void AlignConnectivityIcons(lv_obj_t* keyboard_expansion,
       anchor = keyboard_expansion;
     }
     lv_obj_align_to(app_connection, anchor, LV_ALIGN_OUT_LEFT_MID,
+        kStatusBarIconGap, 0);
+  }
+  if (bluetooth != nullptr) {
+    lv_obj_t* anchor = lv_obj_has_flag(wifi, LV_OBJ_FLAG_HIDDEN)
+                           ? battery_management : wifi;
+    if (keyboard_expansion != nullptr &&
+        !lv_obj_has_flag(keyboard_expansion, LV_OBJ_FLAG_HIDDEN)) {
+      anchor = keyboard_expansion;
+    }
+    if (app_connection != nullptr &&
+        !lv_obj_has_flag(app_connection, LV_OBJ_FLAG_HIDDEN)) {
+      anchor = app_connection;
+    }
+    lv_obj_align_to(bluetooth, anchor, LV_ALIGN_OUT_LEFT_MID,
         kStatusBarIconGap, 0);
   }
 }
@@ -407,8 +421,17 @@ bool StatusBar::Init(lv_obj_t* parent, int width) {
     return false;
   }
   lv_obj_add_flag(app_connection_label_, LV_OBJ_FLAG_HIDDEN);
+  bluetooth_label_ = CreateLabel(object_, icon::kBluetooth,
+      lv_color_hex(text_color_hex_), MaterialFillIconFont32());
+  if (bluetooth_label_ == nullptr) {
+    lv_obj_delete(object_);
+    object_ = nullptr;
+    return false;
+  }
+  lv_obj_add_flag(bluetooth_label_, LV_OBJ_FLAG_HIDDEN);
   AlignConnectivityIcons(
-      keyboard_expansion_label_, app_connection_label_, wifi_label_,
+      keyboard_expansion_label_, app_connection_label_, bluetooth_label_,
+      wifi_label_,
       battery_management_label_);
 
   return true;
@@ -516,8 +539,8 @@ void StatusBar::SetBatteryStatus(
     lv_obj_move_to_index(battery_management_bolt_control_, -1);
   }
   AlignConnectivityIcons(
-      keyboard_expansion_label_, app_connection_label_, wifi_label_,
-      battery_management_label_);
+      keyboard_expansion_label_, app_connection_label_, bluetooth_label_,
+      wifi_label_, battery_management_label_);
 }
 
 void StatusBar::MoveToTop() {
@@ -538,8 +561,8 @@ void StatusBar::SetWifiStatus(
     wifi_signal_level_ = -1;
     lv_obj_add_flag(wifi_label_, LV_OBJ_FLAG_HIDDEN);
     AlignConnectivityIcons(
-        keyboard_expansion_label_, app_connection_label_, wifi_label_,
-      battery_management_label_);
+        keyboard_expansion_label_, app_connection_label_, bluetooth_label_,
+        wifi_label_, battery_management_label_);
     return;
   }
 
@@ -557,7 +580,8 @@ void StatusBar::SetWifiStatus(
                                      : WifiIconForSignalLevel(signal_level));
   lv_obj_remove_flag(wifi_label_, LV_OBJ_FLAG_HIDDEN);
   AlignConnectivityIcons(
-      keyboard_expansion_label_, app_connection_label_, wifi_label_,
+      keyboard_expansion_label_, app_connection_label_, bluetooth_label_,
+      wifi_label_,
       battery_management_label_);
 }
 
@@ -574,7 +598,8 @@ void StatusBar::SetKeyboardExpansionConnected(bool connected) {
     lv_obj_add_flag(keyboard_expansion_label_, LV_OBJ_FLAG_HIDDEN);
   }
   AlignConnectivityIcons(
-      keyboard_expansion_label_, app_connection_label_, wifi_label_,
+      keyboard_expansion_label_, app_connection_label_, bluetooth_label_,
+      wifi_label_,
       battery_management_label_);
 }
 
@@ -587,7 +612,19 @@ void StatusBar::SetAppConnected(bool connected) {
     lv_obj_add_flag(app_connection_label_, LV_OBJ_FLAG_HIDDEN);
   }
   AlignConnectivityIcons(keyboard_expansion_label_, app_connection_label_,
-      wifi_label_, battery_management_label_);
+      bluetooth_label_, wifi_label_, battery_management_label_);
+}
+
+void StatusBar::SetBluetoothActive(bool active) {
+  if (bluetooth_label_ == nullptr || bluetooth_active_ == active) return;
+  bluetooth_active_ = active;
+  if (active) {
+    lv_obj_remove_flag(bluetooth_label_, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_add_flag(bluetooth_label_, LV_OBJ_FLAG_HIDDEN);
+  }
+  AlignConnectivityIcons(keyboard_expansion_label_, app_connection_label_,
+      bluetooth_label_, wifi_label_, battery_management_label_);
 }
 
 void StatusBar::SetTextColor(lv_color_t color) {
@@ -603,6 +640,9 @@ void StatusBar::SetTextColor(lv_color_t color) {
   }
   if (app_connection_label_ != nullptr) {
     lv_obj_set_style_text_color(app_connection_label_, color, LV_PART_MAIN);
+  }
+  if (bluetooth_label_ != nullptr) {
+    lv_obj_set_style_text_color(bluetooth_label_, color, LV_PART_MAIN);
   }
   if (battery_management_label_ != nullptr) {
     lv_obj_set_style_text_color(

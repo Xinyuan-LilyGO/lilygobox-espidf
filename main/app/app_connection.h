@@ -27,6 +27,7 @@ struct AppConnectionStatus {
   char device_id[32] = {};
   char address[16] = {};
   char client_name[49] = {};
+  char pairing_pin[7] = {};
 };
 
 struct AuthorizedApp {
@@ -73,6 +74,9 @@ bool SendAgentChatText(uint32_t request_id, const char* scope,
  */
 bool SetAppAutoConnect(bool enabled);
 
+bool RegisterBlePairedApp(const char* app_id, const char* app_name,
+                          char (&pairing_token)[65]);
+
 /**
  * @brief 读取按优先级排列的授权应用和实时连接标记，不向界面暴露密钥
  * @return 已授权应用快照
@@ -102,10 +106,9 @@ bool RemoveAppCredential(const char* id);
 bool DisconnectApp(const char* id);
 
 /**
- * @brief 处理首次连接确认，只接受仍有效的请求编号
+ * @brief 取消首次连接配对，只接受仍有效的请求编号
  * @param request_id 待确认请求的唯一编号
- * @param allow 是否允许该应用连接并记住授权
  */
-void ConfirmAppConnection(uint32_t request_id, bool allow);
+void CancelAppConnection(uint32_t request_id);
 
 }  // namespace lilygo_box::app

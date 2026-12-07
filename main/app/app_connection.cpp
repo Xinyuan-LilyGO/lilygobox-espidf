@@ -82,6 +82,10 @@ struct AppSession {
   bool authenticated = false;
   bool identity_pending = false;
   bool new_pairing = false;
+  char pairing_pin[7] = {};
+  bool pin_verified = false;
+  unsigned pin_attempts = 0;
+  int64_t next_pin_attempt = 0;
   bool close_requested = false;
   bool disconnect_requested = false;
   bool automatic = true;
@@ -223,6 +227,57 @@ size_t ClientCredentialIndex(const char* id) {
   for (size_t i = 0; i < g_preferences.count; ++i)
     if (std::strcmp(g_preferences.clients[i].client_id, id) == 0) return i;
   return g_preferences.count;
+}
+
+bool SaveAppCredential(const char* client_id, const char* name,
+                       bool enable_auto_connect, AppCredential* credential) {
+  const size_t index = ClientCredentialIndex(client_id);
+  const bool replacing = index < g_preferences.count;
+  if (!replacing && g_preferences.count >= kAppCredentialCapacity) return false;
+  auto updated = g_preferences;
+  auto& client = updated.clients[index];
+  RandomHex(client.token);
+  std::snprintf(client.client_id, sizeof(client.client_id), "%s", client_id);
+  std::snprintf(client.client_name, sizeof(client.client_name), "%s", name);
+  for (char& character : client.client_name)
+    if (character != '\0' && static_cast<unsigned char>(character) < 32)
+      character = ' ';
+  if (!MakeAppCredentialId(client.token, client.id)) return false;
+  if (!replacing) ++updated.count;
+  if (enable_auto_connect) updated.enabled = true;
+  if (!UpdateConnectionPreferences(updated)) return false;
+  if (replacing) {
+    const char* previous_id = g_preferences.clients[index].id;
+    if (auto* paused = PausedApp(previous_id)) paused[0] = '\0';
+    for (auto& other : g_sessions)
+      if (other.fd >= 0 &&
+          std::strcmp(other.credential_id, previous_id) == 0)
+        other.close_requested = true;
+  }
+  g_preferences = updated;
+  *credential = client;
+  return true;
+}
+
+void CompleteAppPairing(AppSession& session) {
+  AppCredential credential;
+  const bool saved = session.pin_verified && !session.close_requested &&
+      g_preferences.enabled && NowMs() < session.until && g_active_fd < 0 &&
+      SaveAppCredential(session.client_id, session.name, false, &credential);
+  session.pairing_pin[0] = '\0';
+  session.pin_verified = false;
+  g_status.pending = false;
+  g_pending_fd = -1;
+  if (saved) {
+    std::snprintf(session.credential_id, sizeof(session.credential_id), "%s",
+                  credential.id);
+    session.authenticated = true;
+    session.new_pairing = true;
+    session.until = NowMs() + kHeartbeatMs;
+    g_active_fd = session.fd;
+  } else {
+    session.close_requested = true;
+  }
 }
 
 /**
@@ -820,6 +875,66 @@ bool ParseOpenPageCommand(const cJSON* input, const char* json, size_t length,
   return true;
 }
 
+cJSON* WaitingForPin() {
+  auto* reply = Message("waiting");
+  cJSON_AddBoolToObject(reply, "awaitingApproval", true);
+  cJSON_AddBoolToObject(reply, "pinRequired", true);
+  return reply;
+}
+
+cJSON* AppReadyMessage(const AppSession& session, size_t index) {
+  auto* reply = Message("ready");
+  AddDeviceInfo(reply);
+  cJSON_AddNumberToObject(reply, "agentChatVersion", 1);
+  AddControlState(reply);
+  if (session.new_pairing && !cJSON_AddStringToObject(
+          reply, "pairingToken", g_preferences.clients[index].token)) {
+    cJSON_Delete(reply);
+    return nullptr;
+  }
+  return reply;
+}
+
+void MarkAppReady(AppSession& session, httpd_handle_t server) {
+  if (!g_status.connected)
+    LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
+        "Connected: client=%s\n", session.name);
+  g_status.connected = true;
+  g_active_server = server;
+  session.new_pairing = false;
+  VoiceBridge::Instance().SetControlConnected(true);
+}
+
+void SendPairingReady(void* context) {
+  auto server = static_cast<httpd_handle_t>(context);
+  cJSON* reply;
+  int fd;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const auto* session = FindSession(g_active_fd);
+    if (session == nullptr || session->close_requested || !session->new_pairing)
+      return;
+    const size_t index = CredentialIndex(session->credential_id);
+    if (index == g_preferences.count) return;
+    fd = session->fd;
+    reply = AppReadyMessage(*session, index);
+  }
+  if (SendServerMessage(server, fd, reply) != ESP_OK) return;
+  std::lock_guard<std::mutex> lock(g_mutex);
+  auto* session = FindSession(fd);
+  if (session != nullptr && g_active_fd == fd && !session->close_requested)
+    MarkAppReady(*session, server);
+}
+
+void AuthenticateSavedApp(AppSession& session, const AppCredential& credential) {
+  session.identity_pending = credential.client_id[0] == '\0' &&
+      IsAppClientId(session.client_id) &&
+      ClientCredentialIndex(session.client_id) == g_preferences.count;
+  if (auto* paused = PausedApp(session.credential_id)) paused[0] = '\0';
+  session.authenticated = true;
+  session.until = NowMs() + kConfirmMs;
+}
+
 /**
  * @brief 接收授权与控制消息；硬件控制仅入队，结果由客户端轮询领取
  * @param request WebSocket 请求
@@ -945,8 +1060,11 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
       session->firmware_task_protocol = cJSON_IsNumber(task_version) && task_version->valueint == 1;
       const char* name = StringField(input, "clientName");
       const char* client_id = StringField(input, "clientId");
+      if (!cJSON_HasObjectItem(input, "clientName")) name = StringField(input, "appName");
+      if (!cJSON_HasObjectItem(input, "clientId")) client_id = StringField(input, "appId");
       if (std::strlen(name) == 0 || std::strlen(name) > 48 ||
-          (cJSON_HasObjectItem(input, "clientId") && !IsAppClientId(client_id)) ||
+          ((cJSON_HasObjectItem(input, "clientId") || cJSON_HasObjectItem(input, "appId")) &&
+              !IsAppClientId(client_id)) ||
           std::strcmp(StringField(input, "deviceId"), g_status.device_id) !=
               0) {
         cJSON_Delete(input);
@@ -960,7 +1078,11 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
           !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(input, "automatic"));
       const bool resume =
           cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(input, "resume"));
-      const char* id = StringField(input, "pairingId");
+      const char* token = StringField(input, "pairingToken");
+      char token_id[65] = {};
+      const bool token_valid = MakeAppCredentialId(token, token_id) &&
+          CredentialIndex(token_id) < g_preferences.count;
+      const char* id = token_valid ? token_id : StringField(input, "pairingId");
       const size_t index = CredentialIndex(id);
       if (resume && std::strlen(id) != 64) {
         reply = Message("upgrade_required");
@@ -968,10 +1090,10 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
       } else if (resume && index == g_preferences.count) {
         reply = Message("authorization_revoked");
         rejected = true;
-      } else if (g_active_fd >= 0 || (!resume && g_pending_fd >= 0)) {
+      } else if (g_active_fd >= 0 || (!resume && !token_valid && g_pending_fd >= 0)) {
         reply = Message("busy");
         rejected = true;
-      } else if (resume) {
+      } else if (resume || token_valid) {
         bool duplicate = false;
         for (const auto& other : g_sessions)
           if (other.fd >= 0 && other.fd != fd &&
@@ -980,23 +1102,32 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
         if (duplicate) {
           reply = Message("busy");
           rejected = true;
+        } else if (token_valid && session->automatic && PausedApp(id) != nullptr) {
+          reply = Message("disconnected");
+          rejected = true;
         } else {
           std::snprintf(
               session->credential_id, sizeof(session->credential_id), "%s", id);
           // 名称使用已授权记录，重连不能静默改名。
           std::snprintf(session->name, sizeof(session->name), "%s",
               g_preferences.clients[index].client_name);
-          RandomHex(session->challenge);
-          char proof[65] = {};
-          if (!MakeProof(*session, g_preferences.clients[index].token, "server",
-                  proof)) {
-            cJSON_Delete(input);
-            return ESP_FAIL;
+          if (token_valid) {
+            AuthenticateSavedApp(*session, g_preferences.clients[index]);
+            reply = Message("queued");
+            SelectCandidate();
+          } else {
+            RandomHex(session->challenge);
+            char proof[65] = {};
+            if (!MakeProof(*session, g_preferences.clients[index].token, "server",
+                    proof)) {
+              cJSON_Delete(input);
+              return ESP_FAIL;
+            }
+            session->authenticating = true;
+            reply = Message("challenge");
+            cJSON_AddStringToObject(reply, "challenge", session->challenge);
+            cJSON_AddStringToObject(reply, "proof", proof);
           }
-          session->authenticating = true;
-          reply = Message("challenge");
-          cJSON_AddStringToObject(reply, "challenge", session->challenge);
-          cJSON_AddStringToObject(reply, "proof", proof);
         }
       } else if (g_preferences.count >= kAppCredentialCapacity &&
                  ClientCredentialIndex(session->client_id) == g_preferences.count) {
@@ -1005,13 +1136,34 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
       } else {
         g_pending_fd = fd;
         ++g_status.request_id;
+        std::snprintf(session->pairing_pin, sizeof(session->pairing_pin), "%06u",
+            static_cast<unsigned>(esp_random() % 1000000));
         g_status.pending = true;
         std::snprintf(g_status.client_name, sizeof(g_status.client_name), "%s",
             session->name);
         session->until = NowMs() + kConfirmMs;
-        reply = Message("waiting");
+        reply = WaitingForPin();
         LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
             "New app requests approval: %s\n", session->name);
+      }
+    } else if ((std::strcmp(type, "pairPin") == 0 || std::strcmp(type, "pin") == 0) &&
+               fd == g_pending_fd && NowMs() < session->until) {
+      if (session->pin_verified) {
+        reply = WaitingForPin();
+      } else if (std::strcmp(StringField(input, "pin"), session->pairing_pin) ==
+                 0) {
+        session->pin_verified = true;
+      } else if (++session->pin_attempts >= 5) {
+        g_status.pending = false;
+        g_status.pairing_pin[0] = '\0';
+        g_pending_fd = -1;
+        session->pairing_pin[0] = '\0';
+        session->close_requested = true;
+        reply = Message("rejected");
+        cJSON_AddStringToObject(reply, "error", "too_many_attempts");
+      } else {
+        reply = WaitingForPin();
+        cJSON_AddStringToObject(reply, "error", "invalid_pin");
       }
     } else if (std::strcmp(type, "authenticate") == 0 &&
                session->authenticating) {
@@ -1029,14 +1181,7 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
         reply = Message("disconnected");
         rejected = true;
       } else {
-        // 密钥认证成功后交给内部 RAM 栈任务补记旧授权，HTTPS 回调不写 NVS。
-        session->identity_pending =
-            g_preferences.clients[index].client_id[0] == '\0' &&
-            IsAppClientId(session->client_id) &&
-            ClientCredentialIndex(session->client_id) == g_preferences.count;
-        if (auto* paused = PausedApp(session->credential_id)) paused[0] = '\0';
-        session->authenticated = true;
-        session->until = NowMs() + kConfirmMs;
+        AuthenticateSavedApp(*session, g_preferences.clients[index]);
         reply = Message("queued");
         SelectCandidate();
       }
@@ -1044,26 +1189,22 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
                (fd == g_pending_fd || session->authenticated)) {
       SelectCandidate();
       if (fd == g_active_fd) {
-        reply = Message("ready");
-        AddDeviceInfo(reply);
-        cJSON_AddNumberToObject(reply, "agentChatVersion", 1);
-        AddControlState(reply);
         const size_t index = CredentialIndex(session->credential_id);
         if (index == g_preferences.count) {
           cJSON_Delete(input);
-          cJSON_Delete(reply);
           return ESP_FAIL;
         }
-        if (session->new_pairing)
-          cJSON_AddStringToObject(
-              reply, "pairingToken", g_preferences.clients[index].token);
+        reply = AppReadyMessage(*session, index);
+        if (reply == nullptr) {
+          cJSON_Delete(input);
+          return ESP_ERR_NO_MEM;
+        }
         ready_reply = true;
-        VoiceBridge::Instance().SetControlConnected(true);
       } else if (g_active_fd >= 0) {
         reply = Message("busy");
         rejected = true;
       } else {
-        reply = Message(fd == g_pending_fd ? "waiting" : "queued");
+        reply = fd == g_pending_fd ? WaitingForPin() : Message("queued");
       }
     } else if (std::strcmp(type, "ping") == 0 && fd == g_active_fd &&
                g_status.connected) {
@@ -1195,12 +1336,7 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
     std::lock_guard<std::mutex> lock(g_mutex);
     auto* session = FindSession(fd);
     if (session != nullptr && fd == g_active_fd && !session->close_requested) {
-      if (!g_status.connected)
-        LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
-            "Connected: client=%s\n", session->name);
-      g_status.connected = true;
-      g_active_server = request->handle;
-      session->new_pairing = false;
+      MarkAppReady(*session, request->handle);
     }
   }
   return rejected ? ESP_FAIL : result;
@@ -1423,6 +1559,7 @@ void ConnectionTask(void*) {
     size_t close_count = 0;
     bool notify_disconnect = false;
     bool cancel_local_update = false;
+    bool notify_pairing_ready = false;
     {
       std::lock_guard<std::mutex> lock(g_mutex);
       g_status.network_ready = network_ready;
@@ -1433,7 +1570,11 @@ void ConnectionTask(void*) {
       } else {
         g_status.address[0] = '\0';
       }
+      auto* pending = FindSession(g_pending_fd);
+      if (pending != nullptr && pending->pin_verified) CompleteAppPairing(*pending);
       SelectCandidate();
+      const auto* active = FindSession(g_active_fd);
+      notify_pairing_ready = active != nullptr && active->new_pairing;
       for (auto& session : g_sessions) {
         if (session.fd >= 0 && session.authenticated && session.identity_pending) {
           session.identity_pending = false;
@@ -1458,7 +1599,7 @@ void ConnectionTask(void*) {
           notify_disconnect = true;
         if (session.fd >= 0 &&
             (session.close_requested ||
-                NowMs() - session.last_seen > kHeartbeatMs ||
+                (session.fd != g_pending_fd && NowMs() - session.last_seen > kHeartbeatMs) ||
                 (!(session.fd == g_active_fd && g_status.connected) &&
                     NowMs() >= session.until))) {
           close_fds[close_count++] = session.fd;
@@ -1493,6 +1634,8 @@ void ConnectionTask(void*) {
     }
     if (notify_disconnect && server != nullptr)
       httpd_queue_work(server, SendRequestedDisconnects, server);
+    if (notify_pairing_ready && server != nullptr)
+      httpd_queue_work(server, SendPairingReady, server);
     for (size_t i = 0; i < close_count && server != nullptr; ++i)
       httpd_sess_trigger_close(server, close_fds[i]);
     if (discovery_socket >= 0) ReplyToDiscovery(discovery_socket);
@@ -1549,6 +1692,12 @@ bool InitializeAppConnection(hal::WifiProvider* wifi,
 AppConnectionStatus ReadAppConnectionStatus() {
   std::lock_guard<std::mutex> lock(g_mutex);
   AppConnectionStatus status = g_status;
+  if (const auto* pending = FindSession(g_pending_fd);
+      status.pending && pending != nullptr && !pending->close_requested) {
+    std::memcpy(status.pairing_pin, pending->pairing_pin, sizeof(status.pairing_pin));
+  } else {
+    status.pending = false;
+  }
   status.auto_connect = g_preferences.enabled;
   status.paired = g_preferences.count != 0;
   status.discovering =
@@ -1612,60 +1761,30 @@ bool SetAppAutoConnect(bool enabled) {
   return saved;
 }
 
-/**
- * @brief 处理首次连接确认，只接受仍有效的请求编号
- * @param request_id 待确认请求的唯一编号
- * @param allow 是否允许该应用连接并记住授权
- */
-void ConfirmAppConnection(uint32_t request_id, bool allow) {
+bool RegisterBlePairedApp(const char* app_id, const char* app_name,
+                          char (&pairing_token)[65]) {
+  pairing_token[0] = '\0';
+  if (!IsAppClientId(app_id) || app_name == nullptr || app_name[0] == '\0' ||
+      std::strlen(app_name) >= sizeof(AppCredential::client_name)) return false;
+  std::lock_guard<std::mutex> lock(g_mutex);
+  AppCredential credential;
+  if (!g_initialized || !SaveAppCredential(app_id, app_name, true, &credential))
+    return false;
+  std::memcpy(pairing_token, credential.token, sizeof(pairing_token));
+  return true;
+}
+
+void CancelAppConnection(uint32_t request_id) {
   std::lock_guard<std::mutex> lock(g_mutex);
   auto* session = FindSession(g_pending_fd);
   if (!g_status.pending || g_status.request_id != request_id ||
       session == nullptr || NowMs() >= session->until ||
       session->close_requested)
     return;
-  const size_t index = ClientCredentialIndex(session->client_id);
-  const bool replacing = index < g_preferences.count;
-  allow = allow && (replacing || g_preferences.count < kAppCredentialCapacity) &&
-          g_active_fd < 0;
-  if (allow) {
-    auto updated = g_preferences;
-    // 用户重新确认后轮换密钥并复用原槽位，保留排序；满额也允许更新自身。
-    auto& client = updated.clients[index];
-    RandomHex(client.token);
-    std::snprintf(client.client_id, sizeof(client.client_id), "%s", session->client_id);
-    std::snprintf(
-        client.client_name, sizeof(client.client_name), "%s", session->name);
-    allow = MakeAppCredentialId(client.token, client.id);
-    if (allow) {
-      if (!replacing) ++updated.count;
-      allow = UpdateConnectionPreferences(updated);
-    }
-    if (allow) {
-      if (replacing) {
-        const char* previous_id = g_preferences.clients[index].id;
-        if (auto* paused = PausedApp(previous_id)) paused[0] = '\0';
-        for (auto& other : g_sessions)
-          if (other.fd >= 0 && other.fd != session->fd &&
-              std::strcmp(other.credential_id, previous_id) == 0)
-            other.close_requested = true;
-      }
-      g_preferences = updated;
-      std::snprintf(session->credential_id, sizeof(session->credential_id),
-          "%s", client.id);
-      session->authenticated = true;
-      session->new_pairing = true;
-      session->until = NowMs() + kHeartbeatMs;
-      // 首次确认属于用户明确操作，优先于后台候选重连。
-      g_active_fd = session->fd;
-    }
-  }
   g_status.pending = false;
   g_pending_fd = -1;
-  if (!allow) session->close_requested = true;
-  LogMessage(allow ? LogLevel::kInfo : LogLevel::kWarning, __FILE__, __LINE__,
-      "App approval=%d saved=%u\n", allow,
-      static_cast<unsigned>(g_preferences.count));
+  session->pairing_pin[0] = '\0';
+  session->close_requested = true;
 }
 
 /**

@@ -10,6 +10,7 @@
 #include <mutex>
 
 #include "app/storage/storage_internal.h"
+#include "app/ble_provisioning.h"
 #include "base/logger.h"
 #include "esp_mac.h"
 
@@ -145,6 +146,7 @@ bool SetConfiguredDeviceName(const char* name) {
     return false;
   }
   std::memcpy(g_device_name, updated.data(), updated.size());
+  NotifyBleProvisioningDeviceNameChanged();
   return true;
 }
 
