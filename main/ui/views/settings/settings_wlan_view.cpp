@@ -593,6 +593,13 @@ void WifiRefreshButtonClickedEventCallback(lv_event_t* event) {
   }
 
   auto* state = static_cast<SettingsViewState*>(lv_event_get_user_data(event));
+  if (state != nullptr && state->config.wifi != nullptr) {
+    hal::WifiStatus status;
+    if (state->config.wifi->ReadWifiStatus(&status) &&
+        !status.connected && !status.got_ip && status.connect_task_running) {
+      state->config.wifi->CancelWifiConnection();
+    }
+  }
   RequestWifiScan(state, true);
   if (state != nullptr) {
     UpdateWifiRefreshAnimation(state);

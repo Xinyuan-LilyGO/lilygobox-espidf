@@ -30,7 +30,7 @@ struct WifiAutoConnectOptions {
   // 等待驱动初始化完成的最长时间，单位为毫秒。
   uint32_t wait_timeout_ms = 0;
   // 开机自动连接等待扫描结果的最长时间，单位为毫秒。
-  uint32_t scan_timeout_ms = 10 * 1000;
+  uint32_t scan_timeout_ms = 30 * 1000;
   // 单个保存网络等待连接结果的最长时间，单位为毫秒。
   uint32_t connection_timeout_ms = 10 * 1000;
   // 单个保存网络最多尝试的次数，包含首次连接。

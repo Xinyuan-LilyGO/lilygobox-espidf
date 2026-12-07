@@ -37,7 +37,7 @@ constexpr char kTag[] = "ble_provisioning";
 constexpr size_t kMaxCommandBytes = 768;
 constexpr size_t kMaxPendingCommands = 4;
 constexpr int64_t kStartupTimeoutUs = 25 * 1000000;
-constexpr int64_t kScanTimeoutUs = 12 * 1000000;
+constexpr int64_t kScanTimeoutUs = 30 * 1000000;
 constexpr int64_t kConnectTimeoutUs = 30 * 1000000;
 constexpr int64_t kCloseDelayUs = 2 * 1000000;
 constexpr int64_t kApprovalTimeoutUs = 90 * 1000000;
@@ -58,7 +58,7 @@ constexpr auto kScanUuid = ProvisioningUuid(4);
 constexpr auto kStatusUuid = ProvisioningUuid(5);
 
 enum class CommandType { kScan, kConnect, kStatus, kPair, kInvalid };
-enum class Operation { kIdle, kScan, kStream, kConnect, kClosing };
+enum class Operation { kIdle, kScanPending, kScan, kStream, kConnect, kClosing };
 enum class Approval { kRequired, kWaiting, kApproved, kRejected, kDisconnecting };
 
 struct Command {
@@ -606,6 +606,9 @@ void PollPeer(int64_t now, const hal::WifiStatus& wifi) {
       disconnect_peer = g_peer;
     }
   }
+  if (peer_changed) {
+    SetWifiAutoConnectPaused(false);
+  }
   if (peer_changed && g_window.operation != Operation::kClosing &&
       !(g_window.operation == Operation::kConnect && HasIp(wifi))) {
     if (g_window.operation == Operation::kConnect) {
@@ -671,6 +674,7 @@ void ProcessCommand(int64_t now, const hal::WifiStatus& wifi) {
         }
         if (command.pin == g_approval_pin) {
           g_approval = Approval::kApproved;
+          SetWifiAutoConnectPaused(true);
         } else if (++g_pin_attempts >= 5) {
           g_approval = Approval::kRejected;
         } else {
@@ -697,14 +701,23 @@ void ProcessCommand(int64_t now, const hal::WifiStatus& wifi) {
       }
       break;
     case CommandType::kScan:
-      if (wifi.connect_task_running || wifi.time_test_running ||
-          !BeginWifiScan(g_wifi, &g_window.scan_generation)) {
+      SetWifiAutoConnectPaused(true);
+      if (wifi.time_test_running) {
         FinishScan("scan_unavailable");
-      } else {
+      } else if (!wifi.connect_task_running &&
+                 BeginWifiScan(g_wifi, &g_window.scan_generation)) {
         PublishScanSummary("scanning", 0);
         PublishStatus("scanning");
         g_window.operation = Operation::kScan;
         g_window.deadline = now + kScanTimeoutUs;
+      } else {
+        if (wifi.connect_task_running) {
+          g_wifi->CancelWifiConnection();
+        }
+        PublishScanSummary("scanning", 0);
+        PublishStatus("scanning");
+        g_window.operation = Operation::kScanPending;
+        g_window.deadline = now + 3000000;
       }
       break;
     case CommandType::kConnect:
@@ -767,6 +780,15 @@ void PollWindow(int64_t now, const hal::WifiStatus& wifi) {
   }
 
   switch (g_window.operation) {
+    case Operation::kScanPending:
+      if (!wifi.connect_task_running &&
+          BeginWifiScan(g_wifi, &g_window.scan_generation)) {
+        g_window.operation = Operation::kScan;
+        g_window.deadline = now + kScanTimeoutUs;
+      } else if (now >= g_window.deadline) {
+        FinishScan("scan_unavailable");
+      }
+      break;
     case Operation::kScan:
       if (g_wifi->ReadWifiScanStatus(&g_window.scan) &&
           !g_window.scan.scan_running &&

@@ -41,8 +41,9 @@ constexpr UBaseType_t kWifiConnectTaskPriority = 3;
 constexpr uint32_t kWifiHardwareReadyTimeoutMs = 8000;
 constexpr uint32_t kWifiHardwareReadyPollMs = 50;
 constexpr uint32_t kWifiCoprocessorBootDelayMs = 500;
-constexpr uint32_t kWifiScanTimeoutMs = 8000;
+constexpr uint32_t kWifiScanTimeoutMs = 30000;
 constexpr uint32_t kWifiScanStateRetryIntervalMs = 500;
+constexpr uint32_t kWifiScanStateRecoveryDelayMs = 1500;
 constexpr const char* kFactoryWifiSsid = "LilyGo-AABB";
 constexpr const char* kFactoryWifiPassword = "xinyuandianzi";
 constexpr const char* kWifiSntpServer = "pool.ntp.org";
@@ -669,20 +670,50 @@ void TGlassesP4Device::RunWifiScanTask() {
     return;
   }
 
-  // hosted STA 在关联热点期间可能暂时拒绝扫描，等待连接状态稳定后重试。
+  // C5 支持 2.4GHz/5GHz 双频；适度缩短信道驻留时间，避免默认全频段扫描耗时过长。
+  wifi_scan_config_t scan_config = {};
+  scan_config.scan_type = WIFI_SCAN_TYPE_ACTIVE;
+  scan_config.scan_time.active.min = 30;
+  scan_config.scan_time.active.max = 80;
+  scan_config.scan_time.passive = 180;
+
+  // hosted STA 在关联热点或残留扫描期间可能暂时拒绝扫描，等待状态稳定并在必要时清理残留状态。
   esp_err_t scan_result = ESP_ERR_WIFI_STATE;
-  uint32_t retry_elapsed_ms = 0;
+  const TickType_t retry_start_tick = xTaskGetTickCount();
+  uint32_t attempts = 0;
+  bool state_recovery_attempted = false;
   while (!wifi_.stop_requested.load()) {
-    scan_result = esp_wifi_scan_start(nullptr, false);
+    const uint32_t elapsed_before_ms = static_cast<uint32_t>(
+        (xTaskGetTickCount() - retry_start_tick) * portTICK_PERIOD_MS);
+    if (attempts > 0 && elapsed_before_ms >= kWifiScanTimeoutMs) {
+      break;
+    }
+    ++attempts;
+    scan_result = esp_wifi_scan_start(&scan_config, false);
     if (scan_result == ESP_OK) {
       return;
     }
-    if (scan_result != ESP_ERR_WIFI_STATE ||
-        retry_elapsed_ms >= kWifiScanTimeoutMs) {
+
+    const uint32_t elapsed_ms = static_cast<uint32_t>(
+        (xTaskGetTickCount() - retry_start_tick) * portTICK_PERIOD_MS);
+    if (scan_result == ESP_ERR_WIFI_STATE && !state_recovery_attempted &&
+        elapsed_ms >= kWifiScanStateRecoveryDelayMs &&
+        !wifi_.connect_task_running.load() && !wifi_.connected.load() &&
+        !wifi_.got_ip.load()) {
+      state_recovery_attempted = true;
+      esp_wifi_scan_stop();
+      esp_wifi_disconnect();
+    }
+
+    const bool retryable = scan_result == ESP_ERR_WIFI_STATE ||
+                           scan_result == ESP_ERR_NO_MEM ||
+                           scan_result == ESP_ERR_TIMEOUT ||
+                           scan_result == ESP_ERR_WIFI_TIMEOUT;
+    if (!retryable || elapsed_ms >= kWifiScanTimeoutMs) {
       break;
     }
-    vTaskDelay(pdMS_TO_TICKS(kWifiScanStateRetryIntervalMs));
-    retry_elapsed_ms += kWifiScanStateRetryIntervalMs;
+    vTaskDelay(pdMS_TO_TICKS(std::min(kWifiScanStateRetryIntervalMs,
+        kWifiScanTimeoutMs - elapsed_ms)));
   }
 
   if (wifi_.stop_requested.load()) {

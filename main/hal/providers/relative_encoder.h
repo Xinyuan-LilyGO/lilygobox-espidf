@@ -14,7 +14,7 @@ class RelativeEncoderStepper final {
    * @brief 将连续触摸位置换算为相对步进，首次接触仅建立锚点
    * @param valid 位置是否有效，为 false 时清除跟踪状态
    * @param position 触摸位置百分比，取值为 0～100
-   * @return 相对锚点移动达到 5 个百分点时返回方向对应的 1 或 -1，否则返回 0
+   * @return 相对锚点移动达到 10 个百分点时返回方向对应的 1 或 -1，否则返回 0
    */
   int32_t Step(bool valid, int32_t position) {
     if (!valid) {
@@ -23,7 +23,7 @@ class RelativeEncoderStepper final {
       anchor_ = position;
       tracking_ = true;
     } else {
-      constexpr int32_t kStepPercent = 5;
+      constexpr int32_t kStepPercent = 10;
       const int32_t delta = position - anchor_;
       if (delta >= kStepPercent || delta <= -kStepPercent) {
         anchor_ = position;
