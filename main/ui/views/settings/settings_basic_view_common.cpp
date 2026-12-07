@@ -586,6 +586,20 @@ lv_obj_t* CreateTextRow(lv_obj_t* parent, const char* title, int y, int width,
   return row;
 }
 
+void AlignSubtitleRowLabels(lv_obj_t* row, lv_obj_t* title_label,
+    lv_obj_t* subtitle_label, int gap) {
+  lv_obj_update_layout(row);
+  const int row_height = lv_obj_get_height(row);
+  const int title_height = lv_obj_get_height(title_label);
+  const int subtitle_height = lv_obj_get_height(subtitle_label);
+  const int total_height = title_height + gap + subtitle_height;
+  const int top = row_height > total_height
+                      ? std::max(12, (row_height - total_height) / 2)
+                      : 12;
+  lv_obj_align(title_label, LV_ALIGN_TOP_LEFT, kBasicSidePadding, top);
+  lv_obj_align_to(subtitle_label, title_label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, gap);
+}
+
 }  // namespace
 
 bool CreateArrowRow(lv_obj_t* parent, const char* title, const char* value,
@@ -604,7 +618,6 @@ bool CreateArrowRow(lv_obj_t* parent, const char* title, const char* value,
     lv_obj_t* title_label = lv_obj_get_child(row, 0);
     lv_obj_set_width(title_label, text_width);
     lv_obj_set_height(title_label, lv_font_get_line_height(Font28()));
-    lv_obj_align(title_label, LV_ALIGN_TOP_LEFT, kBasicSidePadding, 12);
     lv_obj_t* subtitle_label = CreateLabel(row, subtitle,
         lv_color_hex(SettingsThemeColors().on_surface_variant), Font22());
     if (subtitle_label == nullptr) {
@@ -612,8 +625,7 @@ bool CreateArrowRow(lv_obj_t* parent, const char* title, const char* value,
     }
     lv_obj_set_width(subtitle_label, text_width);
     lv_label_set_long_mode(subtitle_label, LV_LABEL_LONG_WRAP);
-    lv_obj_update_layout(row);
-    lv_obj_align_to(subtitle_label, title_label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 6);
+    AlignSubtitleRowLabels(row, title_label, subtitle_label, 6);
   }
 
   if (value != nullptr && value[0] != '\0') {
@@ -697,11 +709,9 @@ bool CreateSwitchRow(lv_obj_t* parent, const char* title, int y, int width,
         label, has_subtitle ? LV_LABEL_LONG_DOT : LV_LABEL_LONG_WRAP);
   }
   if (has_subtitle) {
-    constexpr int kSwitchTitleTop = 12;
     constexpr int kSwitchSubtitleGap = 6;
     lv_obj_set_height(
         label, static_cast<int>(lv_font_get_line_height(Font28())));
-    lv_obj_align(label, LV_ALIGN_TOP_LEFT, kBasicSidePadding, kSwitchTitleTop);
 
     lv_obj_t* subtitle_label = CreateLabel(row, subtitle,
         lv_color_hex(SettingsThemeColors().on_surface_variant), Font22());
@@ -711,9 +721,7 @@ bool CreateSwitchRow(lv_obj_t* parent, const char* title, int y, int width,
     lv_obj_set_width(subtitle_label,
         width - 2 * kBasicSidePadding - kBasicSwitchWidth - kSwitchTitleGap);
     lv_label_set_long_mode(subtitle_label, LV_LABEL_LONG_WRAP);
-    lv_obj_update_layout(row);
-    lv_obj_align_to(
-        subtitle_label, label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, kSwitchSubtitleGap);
+    AlignSubtitleRowLabels(row, label, subtitle_label, kSwitchSubtitleGap);
   } else {
     lv_obj_align(label, LV_ALIGN_LEFT_MID, kBasicSidePadding, 0);
   }

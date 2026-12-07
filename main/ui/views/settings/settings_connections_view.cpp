@@ -123,14 +123,18 @@ bool CreateConnectionStatusRow(lv_obj_t* body, ConnectionView* view, int y) {
   // 主标题仅保留 12 像素按钮间距，确保完整显示且不滚动。
   const int title_width = width - 2 * kBasicSidePadding -
                           lv_obj_get_width(view->disconnect_button) - 12;
-  lv_obj_set_size(title, title_width, lv_font_get_line_height(Font28()));
+  const int title_height = lv_font_get_line_height(Font28());
+  const int subtitle_height = lv_font_get_line_height(Font22());
+  const int total_height = title_height + 8 + subtitle_height;
+  const int top = kBasicSwitchRowWithSubtitleHeight > total_height
+                      ? (kBasicSwitchRowWithSubtitleHeight - total_height) / 2
+                      : 12;
+  lv_obj_set_size(title, title_width, title_height);
   lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_CLIP);
-  lv_obj_set_pos(title, kBasicSidePadding, 12);
-  lv_obj_set_size(
-      view->connection_name, text_width, lv_font_get_line_height(Font22()));
+  lv_obj_set_pos(title, kBasicSidePadding, top);
+  lv_obj_set_size(view->connection_name, text_width, subtitle_height);
   lv_label_set_long_mode(view->connection_name, LV_LABEL_LONG_SCROLL_CIRCULAR);
-  lv_obj_set_pos(view->connection_name, kBasicSidePadding,
-      12 + lv_font_get_line_height(Font28()) + 8);
+  lv_obj_set_pos(view->connection_name, kBasicSidePadding, top + title_height + 8);
   lv_obj_add_event_cb(
       view->disconnect_button, DisconnectClicked, LV_EVENT_CLICKED, view);
   return true;
