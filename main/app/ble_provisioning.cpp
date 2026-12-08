@@ -745,7 +745,10 @@ void PollWindow(int64_t now, const hal::WifiStatus& wifi) {
   if (g_window.operation == Operation::kClosing && !HasIp(wifi)) {
     g_window.operation = Operation::kIdle;
   }
-  if (g_window.operation != Operation::kClosing && HasIp(wifi)) {
+  const bool connect_completed = g_window.operation == Operation::kConnect &&
+      HasIp(wifi) && wifi.connection_generation != g_window.wifi_generation;
+  if ((g_window.operation == Operation::kIdle && HasIp(wifi)) ||
+      connect_completed) {
     const char* error = nullptr;
     const bool provisioned = g_window.operation == Operation::kConnect &&
         wifi.connection_generation != g_window.wifi_generation &&

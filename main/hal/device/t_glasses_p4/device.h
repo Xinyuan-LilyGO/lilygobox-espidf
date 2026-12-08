@@ -73,6 +73,8 @@ class TGlassesP4Device final : public ScreenProvider,
 
   int ScreenBitsPerPixel() const override;
 
+  int ScreenBaseRotationAngle() const override;
+
   bool ReadHapticWaveformCount(uint8_t* waveform_count) override;
 
   bool PlayHapticWaveform(uint8_t waveform_sequence_number, uint8_t loop_count,

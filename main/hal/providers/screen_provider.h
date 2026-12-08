@@ -64,6 +64,12 @@ class ScreenProvider {
   virtual int ScreenBitsPerPixel() const = 0;
 
   /**
+   * @brief 获取逻辑 0 度方向对应的面板基础物理旋转角度
+   * @return 基础物理旋转角度（0 或 180），默认返回 0
+   */
+  virtual int ScreenBaseRotationAngle() const { return 0; }
+
+  /**
    * @brief 注册像素传输完成和物理画面刷新完成回调
    * @param callbacks 屏幕显示回调集合
    * @return 注册成功返回 true，否则返回 false

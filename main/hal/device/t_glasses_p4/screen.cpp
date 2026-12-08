@@ -10,6 +10,12 @@
 
 namespace lilygo_box::hal {
 
+int TGlassesP4Device::ScreenBaseRotationAngle() const {
+  // S023MSAFJF10111E1 开启面板 RSMY=1 (kVertical) 会打乱六边形子像素排列导致字体发虚，
+  // 因此面板侧保持 kHorizontal，由硬件 PPA 在刷屏时补偿 180 度正立方向。
+  return 180;
+}
+
 bool TGlassesP4Device::WaitForScreenReady() {
   for (int elapsed = 0; elapsed < kScreenReadyTimeoutMs;
        elapsed += kScreenReadyPollMs) {

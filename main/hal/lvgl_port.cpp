@@ -66,6 +66,22 @@ int DisplayRotationAngle(lv_display_rotation_t rotation) {
   }
 }
 
+lv_display_rotation_t CombineDisplayRotation(
+    lv_display_rotation_t rotation, int base_angle) {
+  const int effective_angle =
+      ((DisplayRotationAngle(rotation) + base_angle) % 360 + 360) % 360;
+  switch (effective_angle) {
+    case 90:
+      return LV_DISPLAY_ROTATION_90;
+    case 180:
+      return LV_DISPLAY_ROTATION_180;
+    case 270:
+      return LV_DISPLAY_ROTATION_270;
+    default:
+      return LV_DISPLAY_ROTATION_0;
+  }
+}
+
 }  // namespace
 
 LvglPort::~LvglPort() {
@@ -963,14 +979,29 @@ bool LvglPort::RotateFlushBuffer(lv_display_t* lvgl_display,
     const lv_area_t* area, uint8_t* pixel_map, lv_area_t* rotated_area,
     uint8_t** rotated_pixel_map) {
   const lv_display_rotation_t rotation = lv_display_get_rotation(lvgl_display);
-  if (rotation == LV_DISPLAY_ROTATION_0) {
-    *rotated_area = *area;
-    *rotated_pixel_map = pixel_map;
-    return true;
-  }
+  const int base_angle =
+      screen_ != nullptr
+          ? ((screen_->ScreenBaseRotationAngle() % 360) + 360) % 360
+          : 0;
+  const lv_display_rotation_t effective_rotation =
+      CombineDisplayRotation(rotation, base_angle);
 
   *rotated_area = *area;
   lv_display_rotate_area(lvgl_display, rotated_area);
+  if (base_angle == 180 && screen_ != nullptr) {
+    const int32_t phys_w = screen_->ScreenWidth();
+    const int32_t phys_h = screen_->ScreenHeight();
+    const lv_area_t temp = *rotated_area;
+    rotated_area->x1 = phys_w - 1 - temp.x2;
+    rotated_area->x2 = phys_w - 1 - temp.x1;
+    rotated_area->y1 = phys_h - 1 - temp.y2;
+    rotated_area->y2 = phys_h - 1 - temp.y1;
+  }
+
+  if (effective_rotation == LV_DISPLAY_ROTATION_0) {
+    *rotated_pixel_map = pixel_map;
+    return true;
+  }
 
   const int32_t src_width = lv_area_get_width(area);
   const int32_t src_height = lv_area_get_height(area);
@@ -1006,13 +1037,13 @@ bool LvglPort::RotateFlushBuffer(lv_display_t* lvgl_display,
     output.color_mode = PpaColorMode();
 
     PpaSrmTransformConfig transform;
-    transform.rotation_angle = ToPpaRotation(rotation);
+    transform.rotation_angle = ToPpaRotation(effective_rotation);
     ppa_done = ppa_rotation_.Transform(input, output, transform);
   }
 
   if (!ppa_done) {
     lv_draw_sw_rotate(pixel_map, dest, src_width, src_height, src_stride,
-        dest_stride, rotation, ColorFormat());
+        dest_stride, effective_rotation, ColorFormat());
   }
 
   *rotated_pixel_map = static_cast<uint8_t*>(dest);
