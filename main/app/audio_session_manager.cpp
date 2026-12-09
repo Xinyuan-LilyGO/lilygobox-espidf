@@ -118,4 +118,21 @@ bool AudioSessionManager::IsAiVoiceActive() const {
   return owner_ == AudioFocusOwner::kAiVoice;
 }
 
+bool AudioSessionManager::IsMusicPausedForAi() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return paused_music_for_ai_;
+}
+
+void AudioSessionManager::RequestResumeMusicAfterAi() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (owner_ == AudioFocusOwner::kAiVoice) {
+    paused_music_for_ai_ = true;
+  }
+}
+
+void AudioSessionManager::CancelPausedMusicResume() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  paused_music_for_ai_ = false;
+}
+
 }  // namespace lilygo_box::app

@@ -824,7 +824,7 @@ bool CreateBreadcrumbBar(
       lv_obj_t* separator = CreateMaterialIcon(bar, icon::kChevronRight,
           lv_color_hex(theme::ActiveThemeColors().on_surface_variant));
       if (separator != nullptr) {
-        lv_obj_set_pos(separator, x, 8);
+        lv_obj_align(separator, LV_ALIGN_LEFT_MID, x, 0);
       }
       x += 28;
       path = JoinPath(path, part.c_str());
@@ -1932,7 +1932,7 @@ bool CreateHeader(lv_obj_t* parent, FilesViewState* state) {
     lv_obj_remove_flag(menu, LV_OBJ_FLAG_PRESS_LOCK);
     lv_obj_add_flag(menu, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_size(menu, compact ? 46 : 62, compact ? 46 : 62);
-    lv_obj_set_pos(menu, 18, compact ? 46 : 66);
+    lv_obj_set_pos(menu, 18, compact ? 40 : 66);
     lv_obj_set_style_bg_opa(menu, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(menu, LV_OPA_TRANSP, LV_STATE_PRESSED);
     lv_obj_t* back_icon = CreateMaterialIcon(menu, icon::kArrowBack,
@@ -1954,7 +1954,7 @@ bool CreateHeader(lv_obj_t* parent, FilesViewState* state) {
     lv_obj_set_style_bg_opa(menu, LV_OPA_TRANSP, LV_STATE_PRESSED);
     lv_obj_align(
         menu, LV_ALIGN_TOP_LEFT, kHeaderSidePadding - 8,
-        compact ? 44 : kHeaderTop - 2);
+        compact ? 40 : kHeaderTop - 2);
   }
   ApplyCircularIconButtonFeedback(menu);
   lv_obj_add_event_cb(menu,
@@ -1972,7 +1972,7 @@ bool CreateHeader(lv_obj_t* parent, FilesViewState* state) {
   lv_obj_set_width(title, state->config.width - title_x - 24);
   lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
   lv_obj_align(title, LV_ALIGN_TOP_LEFT, title_x,
-      compact ? 46 : kHeaderTop);
+      compact ? 40 : kHeaderTop);
 
   lv_obj_t* subtitle = CreateLabel(parent, "Scanning SD card",
       lv_color_hex(theme::ActiveThemeColors().on_surface_variant),
@@ -1982,7 +1982,7 @@ bool CreateHeader(lv_obj_t* parent, FilesViewState* state) {
     lv_obj_set_width(subtitle, state->config.width - title_x - 24);
     lv_label_set_long_mode(subtitle, LV_LABEL_LONG_DOT);
     lv_obj_align(subtitle, LV_ALIGN_TOP_LEFT, title_x,
-        compact ? 78 : kHeaderTop + 43);
+        compact ? 70 : kHeaderTop + 43);
   }
   return true;
 }

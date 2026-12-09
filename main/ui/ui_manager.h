@@ -44,6 +44,10 @@ class WifiProvider;
 class StorageProvider;
 }  // namespace lilygo_box::hal
 
+namespace lilygo_box::app {
+class AudioSessionManager;
+}  // namespace lilygo_box::app
+
 namespace lilygo_box::ui {
 
 class UiManager final {
@@ -130,6 +134,11 @@ class UiManager final {
    */
   void SetBatteryManagementStatusCallback(
       std::function<void(const hal::BatteryManagementStatus&)> callback);
+
+  /**
+   * @brief 设置音频焦点会话管理器，用于音乐与 AI 语音互斥仲裁
+   */
+  void SetAudioSessionManager(app::AudioSessionManager* audio_session);
 
   /**
    * @brief 在屏幕右上侧显示音量快捷浮层
@@ -706,6 +715,7 @@ class UiManager final {
   std::function<void()> power_off_device_callback_;
   lv_timer_t* system_status_refresh_timer_ = nullptr;
   app::SystemStatusCache system_status_cache_;
+  app::AudioSessionManager* audio_session_ = nullptr;
   theme::ThemeProvider theme_provider_;
   lv_obj_t* page_indicator_ = nullptr;
   lv_obj_t* first_page_dot_ = nullptr;

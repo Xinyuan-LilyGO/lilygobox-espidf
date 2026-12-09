@@ -73,7 +73,8 @@ bool TDisplayP4AirDevice::PlaySpeakerTone(size_t* bytes_written) {
       static_cast<unsigned int>(duration_ms));
 
   size_t total_written = 0;
-  while (total_written < audio_size) {
+  while (total_written < audio_size && !speaker_.stop_requested.load() &&
+         !speaker_.tone_overlay_stop_requested.load()) {
     const size_t write_size =
         std::min(kSpeakerPlaybackChunkBytes, audio_size - total_written);
     const int write_result =
@@ -99,6 +100,9 @@ bool TDisplayP4AirDevice::PlaySpeakerTone(size_t* bytes_written) {
 }
 
 bool TDisplayP4AirDevice::StartSpeakerTone() {
+  if (audio_stream_active_.load()) {
+    return false;
+  }
   if (speaker_.running.load()) {
     return StartPausedAudioSpeakerTone(false);
   }
@@ -137,6 +141,9 @@ bool TDisplayP4AirDevice::StartSpeakerTone() {
 }
 
 bool TDisplayP4AirDevice::StartSpeakerToneLoop() {
+  if (audio_stream_active_.load()) {
+    return false;
+  }
   if (speaker_.tone_overlay_running.load()) {
     return speaker_.tone_overlay_loop_enabled.load();
   }
@@ -255,7 +262,8 @@ bool TDisplayP4AirDevice::StartAudioFile(
   const AuxiliaryAudioOutput auxiliary_output =
       speaker_.auxiliary_output.load();
   if (auxiliary_output == AuxiliaryAudioOutput::kMicrophoneLoopback ||
-      speaker_.tone_overlay_running.load()) {
+      speaker_.tone_overlay_running.load() ||
+      audio_stream_active_.load()) {
     return false;
   }
   if (speaker_.running.load()) {
@@ -276,7 +284,8 @@ bool TDisplayP4AirDevice::StartAudioFile(
   if (!speaker_.running.compare_exchange_strong(expected, true)) {
     return false;
   }
-  if (speaker_.auxiliary_output.load() != AuxiliaryAudioOutput::kNone) {
+  if (speaker_.auxiliary_output.load() != AuxiliaryAudioOutput::kNone ||
+      audio_stream_active_.load()) {
     speaker_.running.store(false);
     return false;
   }
@@ -320,6 +329,7 @@ bool TDisplayP4AirDevice::ResumeAudioFile() {
   if (!speaker_.running.load() ||
       speaker_.playback_kind.load() != SpeakerState::PlaybackKind::kAudioFile ||
       speaker_.auxiliary_output.load() != AuxiliaryAudioOutput::kNone ||
+      audio_stream_active_.load() ||
       speaker_.file_state.load() != AudioFilePlaybackState::kPaused) {
     return false;
   }
@@ -598,6 +608,7 @@ bool TDisplayP4AirDevice::Configure(
 }
 
 bool TDisplayP4AirDevice::WaitUntilReady() {
+  const uint32_t paused_sample_rate_hz = speaker_.sample_rate_hz.load();
   if (speaker_.paused.load() && !speaker_.stop_requested.load()) {
     speaker_.pause_acknowledged.store(true);
   }
@@ -605,7 +616,16 @@ bool TDisplayP4AirDevice::WaitUntilReady() {
     vTaskDelay(pdMS_TO_TICKS(20));
   }
   speaker_.pause_acknowledged.store(false);
-  return !speaker_.stop_requested.load();
+  if (speaker_.stop_requested.load()) {
+    return false;
+  }
+  if (paused_sample_rate_hz != 0 &&
+      speaker_.sample_rate_hz.load() != paused_sample_rate_hz &&
+      !Configure(paused_sample_rate_hz, kSpeakerPlaybackChannelCount,
+                 kSpeakerPlaybackBitsPerSample)) {
+    return false;
+  }
+  return true;
 }
 
 bool TDisplayP4AirDevice::TakeSeekRequest(uint32_t* position_ms) {
@@ -651,6 +671,9 @@ void TDisplayP4AirDevice::UpdateProgress(uint32_t elapsed_ms) {
 }
 
 bool TDisplayP4AirDevice::StartMicrophone() {
+  if (audio_stream_active_.load()) {
+    return false;
+  }
   bool expected = false;
   if (!microphone_.running.compare_exchange_strong(expected, true)) {
     return !microphone_.stop_requested.load();
@@ -694,6 +717,9 @@ bool TDisplayP4AirDevice::StopMicrophone() {
 }
 
 bool TDisplayP4AirDevice::SetAudioAdcToDac(bool enable) {
+  if (enable && audio_stream_active_.load()) {
+    return false;
+  }
   if (enable && microphone_.adc_to_dac_enabled.load()) {
     return true;
   }
@@ -833,6 +859,33 @@ bool TDisplayP4AirDevice::OpenAudioStream(const AudioStreamConfig& config) {
       config.bits_per_sample != kSpeakerPlaybackBitsPerSample ||
       config.sample_rate_hz == 0) {
     return false;
+  }
+  if (microphone_.running.load()) {
+    StopMicrophone();
+    for (int retry = 0; retry < 50 && microphone_.running.load(); ++retry) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+  }
+  if (speaker_.tone_overlay_running.load()) {
+    speaker_.tone_overlay_stop_requested.store(true);
+    speaker_.tone_overlay_loop_enabled.store(false);
+    for (int retry = 0; retry < 50 && speaker_.tone_overlay_running.load();
+         ++retry) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+  }
+  if (speaker_.running.load() &&
+      speaker_.playback_kind.load() != SpeakerState::PlaybackKind::kAudioFile) {
+    speaker_.stop_requested.store(true);
+    speaker_.loop_enabled.store(false);
+    for (int retry = 0; retry < 50 && speaker_.running.load(); ++retry) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+  }
+  if (speaker_.running.load() &&
+      speaker_.playback_kind.load() == SpeakerState::PlaybackKind::kAudioFile &&
+      speaker_.paused.load()) {
+    WaitForPausedAudioFile();
   }
   audio_stream_active_.store(true);
   if (!Configure(config.sample_rate_hz, kSpeakerPlaybackChannelCount,

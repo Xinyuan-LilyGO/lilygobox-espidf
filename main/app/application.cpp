@@ -735,6 +735,7 @@ bool Application::Init() {
         "Initialize app connection failed\n");
   }
   audio_session_.SetAudioProvider(device_provider_context_.audio);
+  ui_manager_.SetAudioSessionManager(&audio_session_);
   audio_session_.SetMusicHooks({
       .is_playing =
           [this]() {

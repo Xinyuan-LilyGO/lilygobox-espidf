@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/audio_session_manager.h"
 #include "app/music_library.h"
 #include "app/storage/music_storage.h"
 #include "base/logger.h"
@@ -161,12 +162,14 @@ struct MusicScanJob {
 struct MusicPlaybackSession {
   hal::AudioProvider* audio = nullptr;
   hal::StorageProvider* storage = nullptr;
+  app::AudioSessionManager* audio_session = nullptr;
   MusicViewState* view = nullptr;
   std::vector<app::MusicTrack> tracks;
   std::shared_ptr<MusicScanJob> scan_job;
   lv_timer_t* status_timer = nullptr;
   int current_track = -1;
   bool playing = false;
+  bool deferred_start_pending = false;
   bool completion_handled = false;
   bool storage_was_mounted = false;
   bool library_initialized = false;
@@ -925,15 +928,45 @@ void PlayButtonClickedEventCallback(lv_event_t* event) {
   }
   MusicPlaybackSession* session = state->session;
   if (session->playing) {
-    if (session->audio->PauseAudioFile()) {
+    if (session->audio_session != nullptr &&
+        session->audio_session->IsAiVoiceActive()) {
+      session->deferred_start_pending = false;
+      session->audio_session->CancelPausedMusicResume();
+      SetMusicPlaying(session, false, true);
+    } else if (session->audio->PauseAudioFile()) {
+      if (session->audio_session != nullptr) {
+        session->audio_session->ReleaseMusic();
+      }
       SetMusicPlaying(session, false, true);
     }
   } else if (session->current_track < 0) {
     StartMusicTrack(session, 0);
-  } else if (session->audio->ResumeAudioFile()) {
-    SetMusicPlaying(session, true, true);
+  } else if (session->audio_session != nullptr &&
+             session->audio_session->IsAiVoiceActive()) {
+    hal::AudioFilePlaybackStatus status;
+    if (!session->deferred_start_pending &&
+        session->audio->ReadAudioFileStatus(&status) &&
+        status.state == hal::AudioFilePlaybackState::kPaused) {
+      session->audio_session->RequestResumeMusicAfterAi();
+      SetMusicPlaying(session, true, true);
+    } else {
+      StartMusicTrack(session, static_cast<size_t>(session->current_track));
+    }
   } else {
-    StartMusicTrack(session, static_cast<size_t>(session->current_track));
+    if (session->audio_session != nullptr &&
+        !session->audio_session->TryAcquireMusic()) {
+      SetMusicPlaying(session, false, true);
+      lv_event_stop_bubbling(event);
+      return;
+    }
+    if (session->audio->ResumeAudioFile()) {
+      SetMusicPlaying(session, true, true);
+    } else {
+      if (session->audio_session != nullptr) {
+        session->audio_session->ReleaseMusic();
+      }
+      StartMusicTrack(session, static_cast<size_t>(session->current_track));
+    }
   }
   lv_event_stop_bubbling(event);
 }
@@ -1062,10 +1095,28 @@ bool StartMusicTrack(MusicPlaybackSession* session, size_t track_index) {
       track_index >= session->tracks.size()) {
     return false;
   }
-  const app::MusicTrack& track = session->tracks[track_index];
-  if (!session->audio->StartAudioFile(track.path.c_str(), track.duration_ms)) {
-    SetMusicPlaying(session, false, true);
-    return false;
+  const bool defer_for_ai = session->audio_session != nullptr &&
+                            session->audio_session->IsAiVoiceActive();
+  if (defer_for_ai) {
+    session->audio->StopAudioFile();
+    session->deferred_start_pending = true;
+    session->audio_session->RequestResumeMusicAfterAi();
+  } else {
+    session->deferred_start_pending = false;
+    if (session->audio_session != nullptr &&
+        !session->audio_session->TryAcquireMusic()) {
+      SetMusicPlaying(session, false, true);
+      return false;
+    }
+    const app::MusicTrack& track = session->tracks[track_index];
+    if (!session->audio->StartAudioFile(track.path.c_str(), track.duration_ms)) {
+      if (session->audio_session != nullptr) {
+        session->audio_session->CancelPausedMusicResume();
+        session->audio_session->ReleaseMusic();
+      }
+      SetMusicPlaying(session, false, true);
+      return false;
+    }
   }
   session->current_track = static_cast<int>(track_index);
   session->completion_handled = false;
@@ -1637,11 +1688,16 @@ void MusicViewDeleteEventCallback(lv_event_t* event) {
     if (session->audio != nullptr) {
       session->audio->StopAudioFile();
     }
+    if (session->audio_session != nullptr) {
+      session->audio_session->CancelPausedMusicResume();
+      session->audio_session->ReleaseMusic();
+    }
     if (session->status_timer != nullptr) {
       lv_timer_delete(session->status_timer);
       session->status_timer = nullptr;
     }
     session->playing = false;
+    session->deferred_start_pending = false;
     session->completion_handled = false;
     session->current_track = -1;
     session->scan_job.reset();
@@ -1944,7 +2000,7 @@ bool CreateMusicSourcesSettingRow(lv_obj_t* page, MusicViewState* state) {
   lv_obj_remove_style_all(row);
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_size(row, state->config.width, MusicSize(120, 76));
-  lv_obj_align(row, LV_ALIGN_TOP_MID, 0, MusicSize(210, 132));
+  lv_obj_align(row, LV_ALIGN_TOP_MID, 0, MusicSize(210, 128));
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_bg_color(row,
       lv_color_hex(theme::ActiveThemeColors().surface_container_low),
@@ -2250,7 +2306,7 @@ bool CreateMusicSourcesPromptRow(
     return false;
   }
   lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_size(row, state->config.width - 68, MusicSize(82, 56));
+  lv_obj_set_size(row, state->config.width - 68, MusicSize(82, 58));
   lv_obj_set_pos(row, 0, y);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
@@ -2261,18 +2317,21 @@ bool CreateMusicSourcesPromptRow(
   if (path != nullptr) {
     lv_obj_set_size(path, state->config.width - 188, 32);
     lv_label_set_long_mode(path, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_align(path, LV_ALIGN_TOP_LEFT, 32, 12);
+    lv_obj_align(path, LV_ALIGN_TOP_LEFT, 32, MusicSize(12, 4));
   }
   lv_obj_t* detail = CreateLabel(row, "Music search folder",
       lv_color_hex(theme::ActiveThemeColors().on_surface_variant), Font22());
   if (detail != nullptr) {
-    lv_obj_align(detail, LV_ALIGN_TOP_LEFT, 32, MusicSize(47, 28));
+    lv_obj_align(detail, LV_ALIGN_TOP_LEFT, 32, MusicSize(47, 32));
   }
   lv_obj_t* remove = lv_button_create(row);
   if (remove == nullptr) {
     return false;
   }
   lv_obj_remove_style_all(remove);
+  if (HasEncoderNavigation(state->config)) {
+    RegisterEncoderNavigationControl(remove);
+  }
   lv_obj_set_size(remove, MusicSize(54, 40), MusicSize(54, 40));
   lv_obj_align(remove, LV_ALIGN_RIGHT_MID, -20, 0);
   auto* action = new MusicSourceAction{
@@ -2286,7 +2345,8 @@ bool CreateMusicSourcesPromptRow(
       remove, MusicSourceActionDeleteEventCallback, LV_EVENT_DELETE, action);
   lv_obj_t* delete_icon = CreateLabel(remove, icon::kDelete,
       lv_color_hex(theme::ActiveThemeColors().on_surface_variant),
-      MaterialFillIconFont44());
+      UseCompactAppLayout(state->config) ? &lvgl_font_material_symbols_32
+                                         : MaterialFillIconFont44());
   if (delete_icon != nullptr) {
     lv_obj_center(delete_icon);
   }
@@ -2309,7 +2369,7 @@ bool RenderMusicSourcesPromptContent(MusicViewState* state) {
     if (!CreateMusicSourcesPromptRow(state, body, source, y)) {
       return false;
     }
-    y += MusicSize(82, 56);
+    y += MusicSize(82, 58);
     ++folder_count;
   }
   if (folder_count == 0) {
@@ -2505,6 +2565,10 @@ void FinishMusicLibraryScan(MusicPlaybackSession* session) {
     if (session->audio != nullptr) {
       session->audio->StopAudioFile();
     }
+    if (session->audio_session != nullptr) {
+      session->audio_session->CancelPausedMusicResume();
+      session->audio_session->ReleaseMusic();
+    }
     SetMusicPlaying(session, false, false);
   }
   session->library_initialized = true;
@@ -2539,6 +2603,10 @@ bool StartMusicLibraryScan(MusicViewState* state) {
   if (session->storage == nullptr || !session->storage->EnsureSdCardMounted()) {
     if (session->audio != nullptr) {
       session->audio->StopAudioFile();
+    }
+    if (session->audio_session != nullptr) {
+      session->audio_session->CancelPausedMusicResume();
+      session->audio_session->ReleaseMusic();
     }
     session->tracks.clear();
     session->current_track = -1;
@@ -2661,6 +2729,10 @@ void MusicPlaybackStatusTimerCallback(lv_timer_t* timer) {
     if (session->audio != nullptr) {
       session->audio->StopAudioFile();
     }
+    if (session->audio_session != nullptr) {
+      session->audio_session->CancelPausedMusicResume();
+      session->audio_session->ReleaseMusic();
+    }
     session->tracks.clear();
     session->current_track = -1;
     session->library_initialized = true;
@@ -2673,6 +2745,16 @@ void MusicPlaybackStatusTimerCallback(lv_timer_t* timer) {
   }
   session->storage_was_mounted = storage_mounted;
   FinishMusicLibraryScan(session);
+  if (session->deferred_start_pending && session->playing &&
+      session->audio_session != nullptr &&
+      !session->audio_session->IsAiVoiceActive()) {
+    session->deferred_start_pending = false;
+    if (session->current_track >= 0 &&
+        static_cast<size_t>(session->current_track) < session->tracks.size()) {
+      StartMusicTrack(session, static_cast<size_t>(session->current_track));
+    }
+    return;
+  }
   const app::MusicTrack* track = CurrentMusicTrack(session);
   if (session->audio == nullptr || track == nullptr) {
     return;
@@ -2714,7 +2796,10 @@ void MusicPlaybackStatusTimerCallback(lv_timer_t* timer) {
     return;
   }
   if (status.state == hal::AudioFilePlaybackState::kPaused) {
-    if (session->playing) {
+    const bool paused_for_ai =
+        session->audio_session != nullptr &&
+        session->audio_session->IsMusicPausedForAi();
+    if (!paused_for_ai && session->playing) {
       SetMusicPlaying(session, false, true);
     }
     return;
@@ -2731,6 +2816,15 @@ void MusicPlaybackStatusTimerCallback(lv_timer_t* timer) {
   }
   if (status.state == hal::AudioFilePlaybackState::kStopped ||
       status.state == hal::AudioFilePlaybackState::kError) {
+    if (session->deferred_start_pending ||
+        (session->audio_session != nullptr &&
+         session->audio_session->IsMusicPausedForAi())) {
+      return;
+    }
+    if (session->audio_session != nullptr) {
+      session->audio_session->CancelPausedMusicResume();
+      session->audio_session->ReleaseMusic();
+    }
     if (session->playing) {
       SetMusicPlaying(session, false, true);
     }
@@ -2758,6 +2852,9 @@ bool CreateMusicSourcesPromptHeader(MusicViewState* state) {
     return false;
   }
   lv_obj_remove_style_all(add);
+  if (HasEncoderNavigation(state->config)) {
+    RegisterEncoderNavigationControl(add);
+  }
   lv_obj_set_size(add, MusicSize(62, 44), MusicSize(62, 44));
   lv_obj_align(add, LV_ALIGN_TOP_RIGHT, -16,
       UseCompactAppLayout(state->config) ? 64 : kMusicSourcesAddTop);
@@ -2790,9 +2887,12 @@ bool ShowMusicSourcesPrompt(MusicViewState* state) {
   if (body == nullptr) {
     return false;
   }
-  const int list_top = UseCompactAppLayout(state->config) ? 128 : kMusicSourcesListTop;
+  const int list_top = UseCompactAppLayout(state->config) ? 116 : kMusicSourcesListTop;
+  if (state->sources_dialog.panel != nullptr) {
+    lv_obj_update_layout(state->sources_dialog.panel);
+  }
   const int list_height = UseCompactAppLayout(state->config)
-      ? std::max(1, static_cast<int>(lv_obj_get_y(state->sources_dialog.confirm_button)) - list_top - 16)
+      ? std::max(1, static_cast<int>(lv_obj_get_y(state->sources_dialog.confirm_button)) - list_top - 8)
       : config.dialog_height - config.action_height - list_top;
   lv_obj_set_pos(body, 0, list_top);
   lv_obj_set_size(body, config.dialog_width, list_height);
@@ -2843,7 +2943,8 @@ bool ShowMusicSettingsPage(MusicViewState* state) {
   lv_obj_t* section =
       CreateLabel(page, "LIBRARY", lv_color_hex(kPrimaryColor), Font22());
   if (section != nullptr) {
-    lv_obj_align(section, LV_ALIGN_TOP_LEFT, 28, 164);
+    lv_obj_align(section, LV_ALIGN_TOP_LEFT, MusicSize(28, 20),
+        MusicSize(164, 98));
   }
   if (!CreateMusicSourcesSettingRow(page, state)) {
     lv_obj_delete(page);
@@ -3001,6 +3102,7 @@ lv_obj_t* CreateMusicView(lv_obj_t* parent, const app::AppEntry& app_entry,
   RegisterEncoderNavigationScope(container);
   state->session->audio = config.audio;
   state->session->storage = config.storage;
+  state->session->audio_session = config.audio_session;
   state->session->view = state;
   LoadStoredMusicSources(state);
   lv_obj_add_event_cb(

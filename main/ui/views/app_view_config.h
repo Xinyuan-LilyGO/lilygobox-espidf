@@ -9,6 +9,7 @@
 #include "lvgl.h"
 
 namespace lilygo_box::app {
+class AudioSessionManager;
 class SystemStatusCache;
 }  // namespace lilygo_box::app
 
@@ -91,6 +92,8 @@ struct AppViewConfig {
   hal::CellularProvider* cellular = nullptr;
   // 系统状态运行缓存，不负责 NVS 持久化。
   app::SystemStatusCache* system_status = nullptr;
+  // 音频焦点仲裁与 AI 语音/音乐互斥管理器。
+  app::AudioSessionManager* audio_session = nullptr;
   // 当前 app 可读取的主题提供器。
   theme::ThemeProvider* theme_provider = nullptr;
   // app 内部返回按钮触发的 LVGL 回调。

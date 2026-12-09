@@ -47,6 +47,9 @@ class AudioSessionManager {
 
   AudioFocusOwner CurrentOwner() const;
   bool IsAiVoiceActive() const;
+  bool IsMusicPausedForAi() const;
+  void RequestResumeMusicAfterAi();
+  void CancelPausedMusicResume();
 
  private:
   mutable std::mutex mutex_;

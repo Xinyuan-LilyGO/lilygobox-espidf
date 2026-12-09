@@ -1426,6 +1426,9 @@ void RefreshMicrophoneTestData(CitViewState* state) {
         state->test_data_label, "microphone data:\nstatus: unsupported");
     return;
   }
+  if (!status.running && state->audio->StartMicrophone()) {
+    state->audio->ReadMicrophoneStatus(&status);
+  }
 
   if (state->microphone_scale != nullptr &&
       state->microphone_needle != nullptr) {
@@ -1441,6 +1444,11 @@ void RefreshMicrophoneTestData(CitViewState* state) {
     lv_anim_start(&animation);
   }
 
+  if (state->microphone_adc_to_dac_switch != nullptr &&
+      !status.adc_to_dac_enabled &&
+      lv_obj_has_state(state->microphone_adc_to_dac_switch, LV_STATE_CHECKED)) {
+    lv_obj_remove_state(state->microphone_adc_to_dac_switch, LV_STATE_CHECKED);
+  }
   char text[192] = {};
   std::snprintf(text, sizeof(text),
       "microphone data:\n"
@@ -4125,7 +4133,9 @@ void MicrophoneAdcToDacSwitchEventCallback(lv_event_t* event) {
   }
 
   const bool enable = lv_obj_has_state(switch_object, LV_STATE_CHECKED);
-  if (state->audio == nullptr || !state->audio->SetAudioAdcToDac(enable)) {
+  if (state->audio == nullptr ||
+      (enable && !state->audio->StartMicrophone()) ||
+      !state->audio->SetAudioAdcToDac(enable)) {
     lv_obj_remove_state(switch_object, LV_STATE_CHECKED);
   }
   RefreshMicrophoneTestData(state);

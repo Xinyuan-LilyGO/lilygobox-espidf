@@ -107,7 +107,8 @@ bool TDisplayP4Device::PlaySpeakerTone(size_t* bytes_written) {
       static_cast<unsigned int>(duration_ms));
 
   size_t total_written = 0;
-  while (total_written < audio_size) {
+  while (total_written < audio_size && !speaker_.stop_requested.load() &&
+         !speaker_.tone_overlay_stop_requested.load()) {
     const size_t write_size =
         std::min(kSpeakerPlaybackChunkBytes, audio_size - total_written);
     const size_t written =
@@ -130,6 +131,9 @@ bool TDisplayP4Device::PlaySpeakerTone(size_t* bytes_written) {
 }
 
 bool TDisplayP4Device::StartSpeakerTone() {
+  if (stream_playback_active_.load() || stream_capture_active_.load()) {
+    return false;
+  }
   if (speaker_.running.load()) {
     return StartPausedAudioSpeakerTone(false);
   }
@@ -168,6 +172,9 @@ bool TDisplayP4Device::StartSpeakerTone() {
 }
 
 bool TDisplayP4Device::StartSpeakerToneLoop() {
+  if (stream_playback_active_.load() || stream_capture_active_.load()) {
+    return false;
+  }
   if (speaker_.tone_overlay_running.load()) {
     return speaker_.tone_overlay_loop_enabled.load();
   }
@@ -238,7 +245,11 @@ bool TDisplayP4Device::SetSpeakerVolumePercent(int percent) {
   const uint8_t volume =
       device_utils::PercentToUint8Value(percent, kAudioVolumeMax);
   // 休眠时只保存目标音量，后台试听唤醒 codec 后统一恢复，不写关闭的句柄。
-  if (!speaker_.running.load() && !microphone_.running.load()) {
+  const bool audio_active = speaker_.running.load() ||
+                            microphone_.running.load() ||
+                            stream_playback_active_.load() ||
+                            stream_capture_active_.load();
+  if (!audio_active) {
     g_speaker_volume_percent.store(volume);
     return true;
   }
@@ -276,7 +287,8 @@ bool TDisplayP4Device::StartAudioFile(const char* path, uint32_t duration_ms) {
   const AuxiliaryAudioOutput auxiliary_output =
       speaker_.auxiliary_output.load();
   if (auxiliary_output == AuxiliaryAudioOutput::kMicrophoneLoopback ||
-      speaker_.tone_overlay_running.load()) {
+      speaker_.tone_overlay_running.load() ||
+      stream_playback_active_.load() || stream_capture_active_.load()) {
     return false;
   }
   if (speaker_.running.load()) {
@@ -297,7 +309,8 @@ bool TDisplayP4Device::StartAudioFile(const char* path, uint32_t duration_ms) {
   if (!speaker_.running.compare_exchange_strong(expected, true)) {
     return false;
   }
-  if (speaker_.auxiliary_output.load() != AuxiliaryAudioOutput::kNone) {
+  if (speaker_.auxiliary_output.load() != AuxiliaryAudioOutput::kNone ||
+      stream_playback_active_.load() || stream_capture_active_.load()) {
     speaker_.running.store(false);
     return false;
   }
@@ -341,6 +354,7 @@ bool TDisplayP4Device::ResumeAudioFile() {
   if (!speaker_.running.load() ||
       speaker_.playback_kind.load() != SpeakerState::PlaybackKind::kAudioFile ||
       speaker_.auxiliary_output.load() != AuxiliaryAudioOutput::kNone ||
+      stream_playback_active_.load() || stream_capture_active_.load() ||
       speaker_.file_state.load() != AudioFilePlaybackState::kPaused) {
     return false;
   }
@@ -645,6 +659,7 @@ bool TDisplayP4Device::Configure(
 }
 
 bool TDisplayP4Device::WaitUntilReady() {
+  const uint32_t paused_sample_rate_hz = speaker_.sample_rate_hz.load();
   if (speaker_.paused.load() && !speaker_.stop_requested.load()) {
     speaker_.pause_acknowledged.store(true);
   }
@@ -652,7 +667,16 @@ bool TDisplayP4Device::WaitUntilReady() {
     vTaskDelay(pdMS_TO_TICKS(20));
   }
   speaker_.pause_acknowledged.store(false);
-  return !speaker_.stop_requested.load();
+  if (speaker_.stop_requested.load()) {
+    return false;
+  }
+  if (paused_sample_rate_hz != 0 &&
+      speaker_.sample_rate_hz.load() != paused_sample_rate_hz &&
+      !Configure(paused_sample_rate_hz, kSpeakerPlaybackChannelCount,
+                 kSpeakerPlaybackBitsPerSample)) {
+    return false;
+  }
+  return true;
 }
 
 bool TDisplayP4Device::TakeSeekRequest(uint32_t* position_ms) {
@@ -691,6 +715,9 @@ void TDisplayP4Device::UpdateProgress(uint32_t elapsed_ms) {
 }
 
 bool TDisplayP4Device::StartMicrophone() {
+  if (stream_playback_active_.load() || stream_capture_active_.load()) {
+    return false;
+  }
   bool expected = false;
   if (!microphone_.running.compare_exchange_strong(expected, true)) {
     return !microphone_.stop_requested.load();
@@ -734,6 +761,10 @@ bool TDisplayP4Device::StopMicrophone() {
 }
 
 bool TDisplayP4Device::SetAudioAdcToDac(bool enable) {
+  if (enable &&
+      (stream_playback_active_.load() || stream_capture_active_.load())) {
+    return false;
+  }
   if (enable && microphone_.adc_to_dac_enabled.load()) {
     return true;
   }
@@ -867,6 +898,33 @@ bool TDisplayP4Device::OpenAudioStream(const AudioStreamConfig& config) {
       config.bits_per_sample != kSpeakerPlaybackBitsPerSample ||
       config.sample_rate_hz == 0) {
     return false;
+  }
+  if (microphone_.running.load()) {
+    StopMicrophone();
+    for (int retry = 0; retry < 50 && microphone_.running.load(); ++retry) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+  }
+  if (speaker_.tone_overlay_running.load()) {
+    speaker_.tone_overlay_stop_requested.store(true);
+    speaker_.tone_overlay_loop_enabled.store(false);
+    for (int retry = 0; retry < 50 && speaker_.tone_overlay_running.load();
+         ++retry) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+  }
+  if (speaker_.running.load() &&
+      speaker_.playback_kind.load() != SpeakerState::PlaybackKind::kAudioFile) {
+    speaker_.stop_requested.store(true);
+    speaker_.loop_enabled.store(false);
+    for (int retry = 0; retry < 50 && speaker_.running.load(); ++retry) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+  }
+  if (speaker_.running.load() &&
+      speaker_.playback_kind.load() == SpeakerState::PlaybackKind::kAudioFile &&
+      speaker_.paused.load()) {
+    WaitForPausedAudioFile();
   }
   stream_playback_active_.store(
       config.direction != AudioStreamDirection::kCaptureOnly);

@@ -1480,6 +1480,10 @@ void UiManager::SetBatteryManagementStatusCallback(
   }
 }
 
+void UiManager::SetAudioSessionManager(app::AudioSessionManager* audio_session) {
+  audio_session_ = audio_session;
+}
+
 bool UiManager::ShowVolumeOverlay(
     int volume_percent, VolumeOverlay::VolumeChangeCallback callback) {
   if (root_screen_ == nullptr) {
@@ -3219,6 +3223,7 @@ bool UiManager::CreateActiveAppView(const app::AppEntry& app_entry) {
   config.infrared = infrared_provider_;
   config.cellular = cellular_provider_;
   config.system_status = &system_status_cache_;
+  config.audio_session = audio_session_;
   config.theme_provider = &theme_provider_;
   config.back_callback = BackButtonEventCallback;
   config.back_context = this;
