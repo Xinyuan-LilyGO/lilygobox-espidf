@@ -340,7 +340,7 @@ bool CreateAppManageRow(AppsView* view, size_t index) {
   lv_obj_add_flag(handle, LV_OBJ_FLAG_USER_3);  // 拖动手柄仅接受指针输入。
   lv_obj_add_flag(handle, LV_OBJ_FLAG_PRESS_LOCK);
   lv_obj_add_event_cb(handle, DragAppEvent, LV_EVENT_ALL, &row);
-  auto* icon = CreateLabel(handle, icon::kMenu,
+  auto* icon = CreateLabel(handle, icon::kDragIndicator,
       lv_color_hex(SettingsThemeColors().outline), MaterialIconFont32());
   if (icon == nullptr) return false;
   lv_obj_center(icon);
