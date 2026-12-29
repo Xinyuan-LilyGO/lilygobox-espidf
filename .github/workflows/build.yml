@@ -152,6 +152,24 @@ jobs:
           "${cmd[@]}"
           ls -lh dist/
 
+      - name: Collect Kconfig/Component Manager diagnostics on failure
+        if: failure()
+        shell: bash
+        env:
+          BOARD: ${{ matrix.board }}
+        run: |
+          source "${IDF_PATH}/export.sh"
+          echo "=== idf-component-manager version ==="
+          python3 -m pip show idf-component-manager || true
+          echo "=== project.cmake lines 745-775 ==="
+          nl -ba "${IDF_PATH}/tools/cmake/project.cmake" | sed -n '745,775p' || true
+          echo "=== grep ESP_HOSTED_HOST_USB ==="
+          grep -rn "ESP_HOSTED_HOST_USB" builds/ libraries/ /root/.cache/ /opt/esp/ 2>/dev/null | head -n 40 || true
+          echo "=== build/config/kconfigs* ==="
+          ls -la "builds/${BOARD}/build/" || true
+          echo "=== dependencies.lock (esp_hosted / cpp_bus_driver / lilygo_device_driver) ==="
+          grep -n -C 3 -E "esp_hosted|cpp_bus_driver|lilygo_device_driver|ESP_HOSTED_HOST_USB" "builds/${BOARD}/project/dependencies.lock" || true
+
       - name: Upload merged firmware artifact
         uses: actions/upload-artifact@v4
         with:
