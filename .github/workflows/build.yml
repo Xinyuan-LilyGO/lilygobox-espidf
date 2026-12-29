@@ -154,9 +154,44 @@ jobs:
           fi
           echo "Running: ${cmd[*]}"
           "${cmd[@]}"
+
+          # Also export the unmerged OTA app binary with the ota_release naming convention.
+          python3 - <<'PY'
+          import json
+          import os
+          import shutil
+          from pathlib import Path
+
+          board = os.environ["BOARD"]
+          build_dir = Path("builds") / board / "build"
+          app_bin = build_dir / "lilygobox-espidf.bin"
+          if not app_bin.is_file():
+              raise SystemExit(f"Missing unmerged app binary: {app_bin}")
+
+          proj_desc = json.loads((build_dir / "project_description.json").read_text(encoding="utf-8"))
+          version = str(proj_desc.get("project_version") or "").strip()
+          if version.startswith("v"):
+              version = version[1:]
+          if not version:
+              raise SystemExit("Unable to determine project_version from project_description.json")
+
+          ota_file_prefix = {
+              "t-display-p4-v1": "lilygobox-t-display-p4-v1.0-esp32p4-v1.0",
+              "t-display-p4-v2": "lilygobox-t-display-p4-v2.0-esp32p4-v1.0",
+              "t-display-p4-air": "lilygobox-t-display-p4-air-v1.0-esp32p4-v3.1",
+              "t-glasses-p4": "lilygobox-t-glasses-p4-esp32p4",
+          }.get(board, f"lilygobox-{board}-esp32p4")
+
+          dist_dir = Path("dist")
+          dist_dir.mkdir(parents=True, exist_ok=True)
+          ota_dest = dist_dir / f"{ota_file_prefix}-v{version}.bin"
+          shutil.copy2(app_bin, ota_dest)
+          print(f"Exported unmerged OTA app binary: {ota_dest}")
+          PY
+
           ls -lh dist/
 
-      - name: Upload merged firmware artifact
+      - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ matrix.board }}
