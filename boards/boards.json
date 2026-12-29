@@ -1,0 +1,50 @@
+{
+  "t-display-p4-v1": {
+    "target": "esp32p4",
+    "defaults": [
+      "sdkconfig.defaults",
+      "sdkconfig.defaults.esp32p4",
+      "boards/t_display_p4_v1.defaults"
+    ],
+    "aliases": [
+      "t_display_p4_v1"
+    ],
+    "description": "T-Display-P4 V1 (ESP32-P4 + ESP32-C6)"
+  },
+  "t-display-p4-v2": {
+    "target": "esp32p4",
+    "defaults": [
+      "sdkconfig.defaults",
+      "sdkconfig.defaults.esp32p4",
+      "boards/t_display_p4_v2.defaults"
+    ],
+    "aliases": [
+      "t_display_p4_v2"
+    ],
+    "description": "T-Display-P4 V2 (ESP32-P4 + ESP32-C5)"
+  },
+  "t-display-p4-air": {
+    "target": "esp32p4",
+    "defaults": [
+      "sdkconfig.defaults",
+      "sdkconfig.defaults.esp32p4",
+      "boards/t_display_p4_air.defaults"
+    ],
+    "aliases": [
+      "t_display_p4_air"
+    ],
+    "description": "T-Display-P4-Air (ESP32-P4 + ESP32-C5)"
+  },
+  "t-glasses-p4": {
+    "target": "esp32p4",
+    "defaults": [
+      "sdkconfig.defaults",
+      "sdkconfig.defaults.esp32p4",
+      "boards/t_glasses_p4.defaults"
+    ],
+    "aliases": [
+      "t_glasses_p4"
+    ],
+    "description": "T-Glasses-P4 (ESP32-P4 + ESP32-C5)"
+  }
+}

@@ -12,14 +12,16 @@
 
 - [Supported Devices](#supported-devices)
 - [Quick Start](#quick-start)
+- [Documentation](#documentation)
 
 ## Supported Devices
 
-| Device | Main SoC | Wireless Co-processor | Status | Description |
-| --- | --- | --- | --- | --- |
-| T-Display-P4 V1 | ESP32-P4 | ESP32-C6 | Supported | Repository default device and version |
-| T-Display-P4 V2 | ESP32-P4 | ESP32-C5 | Supported | Select V2 in the device version options |
-| T-Display-P4-Air | ESP32-P4 | ESP32-C5 | Supported | Independent Air hardware driver |
+| Board Name | Device | Main SoC | Wireless Co-processor | Status | Description |
+| --- | --- | --- | --- | --- | --- |
+| `t-display-p4-v1` | T-Display-P4 V1 | ESP32-P4 | ESP32-C6 | Supported | Default device for raw `idf.py` builds |
+| `t-display-p4-v2` | T-Display-P4 V2 | ESP32-P4 | ESP32-C5 | Supported | Configured via `boards/t_display_p4_v2.defaults` |
+| `t-display-p4-air` | T-Display-P4-Air | ESP32-P4 | ESP32-C5 | Supported | Independent Air hardware driver |
+| `t-glasses-p4` | T-Glasses-P4 | ESP32-P4 | ESP32-C5 | Supported | Independent Glasses hardware driver (RGB888) |
 
 T-Display-P4-Air and T-Display-P4 are different devices. Their hardware
 drivers are kept in separate directories and must not be selected at the same
@@ -46,38 +48,59 @@ If the repository has already been cloned without its submodules, run:
 git submodule update --init --recursive
 ```
 
-### Configure
+### Multi-Board Build (Recommended)
 
-Open an ESP-IDF terminal in the project directory, then select the ESP32-P4 target:
+Open an **ESP-IDF terminal** in the project directory (or activate the ESP-IDF environment first, otherwise `build.py` cannot locate `idf.py` and the toolchain):
 
 ```bash
-idf.py set-target esp32p4
+# Windows CMD
+<IDF_PATH>\export.bat
+
+# Windows PowerShell
+<IDF_PATH>\export.ps1
+
+# Linux / macOS
+source <IDF_PATH>/export.sh
 ```
 
-The repository defaults to T-Display-P4 V1 with the ESP32-C6 wireless
-co-processor. To review the device, camera, screen color, wireless
-co-processor, or log settings, run:
+> In VS Code with the ESP-IDF extension, you can directly click **Open ESP-IDF Terminal**.
+
+Use [build.py](./build.py) to build each board in its own fully isolated wrapper project (`builds/<board-name>/project/` and `builds/<board-name>/build/`, with separate `sdkconfig`, `dependencies.lock`, and `managed_components/`). You do not need to duplicate the repository or manually edit Kconfig macros in `menuconfig`, and boards can be switched—or even built in parallel across separate terminals—without losing caches:
 
 ```bash
-idf.py menuconfig
-```
+# List supported boards and build cache status
+python build.py list
 
-Device-related options are under `lilygo_device_driver configuration`, and application log options are under `LilygoBox Configuration`. These options select the startup defaults; the application can change both minimum log levels at runtime through their thread-safe `SetMinimumLogLevel()` APIs.
+# Build a board (t-display-p4-v1, t-display-p4-v2, t-display-p4-air, t-glasses-p4)
+python build.py t-display-p4-v2
 
-Select the matching hardware version: T-Display-P4 V1 uses ESP32-C6, while
-T-Display-P4 V2 and T-Display-P4-Air use ESP32-C5. The ESP-Hosted slave target
-must match the hardware.
+# Build, flash, and monitor
+python build.py t-display-p4-v2 flash monitor -p COMx
 
-### Build
+# Build and emit a merged 0x0 firmware image in dist/
+python build.py t-display-p4-air --merge
 
-```bash
-idf.py build
-```
-
-### Flash and Monitor
-
-```bash
-idf.py -p COMx flash monitor
+# Build and merge all boards
+python build.py all --merge
 ```
 
 Replace `COMx` with the serial port connected to the board. On Linux or macOS, use the corresponding device path, such as `/dev/ttyUSB0`.
+
+For full usage, CLI overrides (`--channel`, `--camera`, `--version`), cache invalidation rules, and `.clangd` sync, see:
+
+- [Multi-Board Isolated Build Guide (CN)](./docs/multi-board-build.md)
+- [Board Configuration Directory (`boards/README.md`)](./boards/README.md)
+- [Build and Flash Guide (CN)](./docs/build-and-flash.md)
+
+### Manual `idf.py` Flow (Optional)
+
+If you prefer calling `idf.py` directly for a single T-Display-P4 V1 workspace, run `idf.py set-target esp32p4`, optionally configure options in `idf.py menuconfig`, and run `idf.py build` / `idf.py -p COMx flash monitor`. Device-related options are under `lilygo_device_driver configuration`, and application log options are under `LilygoBox Configuration`.
+
+Select the matching hardware version and wireless co-processor: T-Display-P4 V1 uses ESP32-C6, while T-Display-P4 V2, T-Display-P4-Air, and T-Glasses-P4 use ESP32-C5.
+
+## Documentation
+
+- [Multi-Board Isolated Build Guide (CN)](./docs/multi-board-build.md) — isolated per-board builds with `build.py`
+- [Board Configurations (`boards/README.md`)](./boards/README.md) — `.defaults` layering and how to add a new board
+- [Build and Flash Guide (CN)](./docs/build-and-flash.md) — environment requirements and flashing notes
+- [Project Docs Index (`docs/README.md`)](./docs/README.md) — architecture, memory, power, and coding conventions

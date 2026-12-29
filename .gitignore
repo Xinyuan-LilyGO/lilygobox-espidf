@@ -1,6 +1,8 @@
 .devcontainer
 .vscode
 /build/
+/builds/
+/dist/
 sdkconfig
 sdkconfig.old
 dependencies.lock

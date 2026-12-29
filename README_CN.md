@@ -12,14 +12,16 @@
 
 - [支持的设备](#支持的设备)
 - [快速开始](#快速开始)
+- [相关文档](#相关文档)
 
 ## 支持的设备
 
-| 设备 | 主控 | 无线协处理器 | 状态 | 说明 |
-| --- | --- | --- | --- | --- |
-| T-Display-P4 V1 | ESP32-P4 | ESP32-C6 | 支持 | 仓库默认设备与版本 |
-| T-Display-P4 V2 | ESP32-P4 | ESP32-C5 | 支持 | 在设备版本选项中选择 V2 |
-| T-Display-P4-Air | ESP32-P4 | ESP32-C5 | 支持 | 独立的 Air 硬件驱动 |
+| 板卡名称 | 设备 | 主控 | 无线协处理器 | 状态 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| `t-display-p4-v1` | T-Display-P4 V1 | ESP32-P4 | ESP32-C6 | 支持 | 裸 `idf.py` 构建时的默认设备 |
+| `t-display-p4-v2` | T-Display-P4 V2 | ESP32-P4 | ESP32-C5 | 支持 | 通过 `boards/t_display_p4_v2.defaults` 配置 |
+| `t-display-p4-air` | T-Display-P4-Air | ESP32-P4 | ESP32-C5 | 支持 | 独立的 Air 硬件驱动 |
+| `t-glasses-p4` | T-Glasses-P4 | ESP32-P4 | ESP32-C5 | 支持 | 独立的 Glasses 硬件驱动（RGB888） |
 
 T-Display-P4-Air 与 T-Display-P4 是两个不同的设备。两者的硬件驱动分别
 放在独立目录中，不应同时选中：Air 使用
@@ -46,37 +48,59 @@ git clone --recursive https://github.com/Xinyuan-LilyGO/lilygobox-espidf.git
 git submodule update --init --recursive
 ```
 
-### 配置
+### 多板卡一行命令编译（推荐）
 
-在项目目录中打开 ESP-IDF 终端，然后选择 ESP32-P4 目标：
+请先在项目目录中打开 **ESP-IDF 终端**（如果在普通终端中运行，需先执行对应脚本激活环境，否则会提示 `Unable to locate idf.py`）：
 
 ```bash
-idf.py set-target esp32p4
+# Windows CMD
+<IDF_PATH>\export.bat
+
+# Windows PowerShell
+<IDF_PATH>\export.ps1
+
+# Linux / macOS
+source <IDF_PATH>/export.sh
 ```
 
-仓库默认选择 T-Display-P4，硬件版本默认值为 V1，对应 ESP32-C6。如需检查
-设备、相机、屏幕色彩格式、无线协处理器或日志配置，请执行：
+> 使用 VS Code + ESP-IDF 插件时，也可以直接点击底部状态栏的 **Open ESP-IDF Terminal**。
+
+使用根目录的 [build.py](./build.py) 为每块板卡创建完全独立的包装工程目录（`builds/<board-name>/project/` 与 `builds/<board-name>/build/`，各自隔离 `sdkconfig`、`dependencies.lock` 与 `managed_components/`）。无需复制多份工程目录，也无需手动进入 `menuconfig` 修改宏定义，切换板卡或多终端并行编译都不会互相覆盖缓存：
 
 ```bash
-idf.py menuconfig
-```
+# 查看支持的板卡与构建缓存状态
+python build.py list
 
-设备相关选项位于 `lilygo_device_driver configuration`，应用日志选项位于 `LilygoBox Configuration`。这些选项用于选择启动默认值，应用可以在运行时通过各自线程安全的 `SetMinimumLogLevel()` 接口动态调整最低日志等级。
+# 编译指定板卡（t-display-p4-v1、t-display-p4-v2、t-display-p4-air、t-glasses-p4）
+python build.py t-display-p4-v2
 
-选择 T-Display-P4 时，还需检查 V1/V2 版本：V1 对应 ESP32-C6，V2 对应
-ESP32-C5；T-Display-P4-Air 对应 ESP32-C5。ESP-Hosted 从机目标必须匹配
-硬件。详细配置见[编译与烧录](docs/build-and-flash.md)。
+# 编译、烧录并监视串口
+python build.py t-display-p4-v2 flash monitor -p COMx
 
-### 编译
+# 编译并在 dist/ 输出合并后的 0x0 固件
+python build.py t-display-p4-air --merge
 
-```bash
-idf.py build
-```
-
-### 烧录和监视
-
-```bash
-idf.py -p COMx flash monitor
+# 一键批量编译并打包全部板卡
+python build.py all --merge
 ```
 
 请把 `COMx` 替换为开发板对应的串口。在 Linux 或 macOS 上，请使用相应的设备路径，例如 `/dev/ttyUSB0`。
+
+完整的命令参数、临时覆盖（`--channel`、`--camera`、`--version`）、缓存自动失效机制与 `.clangd` 同步说明，请参阅：
+
+- [多板卡独立编译指南](./docs/multi-board-build.md)
+- [板卡配置目录说明（`boards/README.md`）](./boards/README.md)
+- [编译与烧录](./docs/build-and-flash.md)
+
+### 手动 `idf.py` 流程（可选）
+
+如果只编译默认的 T-Display-P4 V1，也可以直接执行 `idf.py set-target esp32p4`，按需运行 `idf.py menuconfig` 检查 `lilygo_device_driver configuration` 与 `LilygoBox Configuration`，再执行 `idf.py build` 与 `idf.py -p COMx flash monitor`。
+
+选择硬件时需确保 ESP-Hosted 无线协处理器目标与板卡一致：T-Display-P4 V1 对应 ESP32-C6；T-Display-P4 V2、T-Display-P4-Air 和 T-Glasses-P4 对应 ESP32-C5。
+
+## 相关文档
+
+- [多板卡独立编译指南](./docs/multi-board-build.md)：`build.py` 独立编译空间、切换板卡与发版打包教程
+- [板卡配置说明（`boards/README.md`）](./boards/README.md)：`.defaults` 分层配置与新增板卡步骤
+- [编译与烧录](./docs/build-and-flash.md)：环境依赖、分区布局与常见问题
+- [项目文档索引（`docs/README.md`）](./docs/README.md)：架构、内存、电源及开发规范

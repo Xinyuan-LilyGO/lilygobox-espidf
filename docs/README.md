@@ -1,5 +1,8 @@
 # 项目文档
 
+- [多板卡独立编译指南](multi-board-build.md)：使用 `build.py` 与 `boards/` 实现单仓库多板卡独立编译、烧录与合包。
+- [编译与烧录](build-and-flash.md)：环境要求、硬件选项、分区布局与常见检查。
+- [板卡配置目录说明](../boards/README.md)：`.defaults` 分层配置、`boards.json` 字段与新增板卡步骤。
 - [代码注释规范](comments.md)：文件头、接口注释与错误日志规范。
 - [提交信息规范](commit_messages.md)：英文提交标题与变更列表格式约定。
 - [内存分配管理](memory-management.md)：PSRAM 分配、任务栈限制、失败处理和统一回收约定。

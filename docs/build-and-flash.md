@@ -12,7 +12,15 @@ git submodule update --init --recursive
 
 ## 选择硬件
 
-首次配置时，在 ESP-IDF 终端执行：
+> **推荐方式**：使用根目录的 [build.py](../build.py) 进行多板卡独立空间编译，无需手动修改宏定义或复制工程目录，详见 [多板卡独立编译指南](multi-board-build.md) 与 [boards/README.md](../boards/README.md)。
+>
+> ```bash
+> python build.py list
+> python build.py t-display-p4-v2
+> python build.py t-display-p4-air flash monitor -p COMx
+> ```
+
+如使用手动 `idf.py` 流程，首次配置时在 ESP-IDF 终端执行：
 
 ```bash
 idf.py set-target esp32p4
@@ -28,6 +36,7 @@ idf.py menuconfig
 | T-Display-P4 V1 | ESP32-C6 |
 | T-Display-P4 V2 | ESP32-C5 |
 | T-Display-P4-Air | ESP32-C5 |
+| T-Glasses-P4 | ESP32-C5 |
 
 仓库默认选择 T-Display-P4，版本默认值为 V1。使用 V2 或 Air 时应显式检查配置；无线协处理器也需要运行匹配的 ESP-Hosted 从机固件。`LilygoBox Configuration` 提供应用日志等级、发布通道等选项。
 
