@@ -196,6 +196,15 @@ CompileFlags:
 
 详见 [boards/README.md](../boards/README.md#如何新增一块板卡)。
 
+## GitHub Actions 云端并行编译与草稿发版
+
+仓库已提供 [.github/workflows/build.yml](../.github/workflows/build.yml)，直接复用 `build.py` 与 `boards/boards.json`：
+
+- **打版本 Tag（`v*`）触发**：自动在 `espressif/idf:v5.5.4` 容器中并行编译 `boards/boards.json` 里的全部板卡并生成 `0x0` 合并固件与 `SHA256SUMS.txt`，筛选上一个 tag 之后的 `feat` / `fix` 提交记录作为参考清单，创建 **Draft 草稿 Release**（需你在 GitHub 网页整理说明后手动点击 **Publish release**）。
+- **手动触发（`workflow_dispatch`）**：在 GitHub 网页 **Actions → Build & Release Firmware → Run workflow** 中选择板卡（单个或 `all`）、`channel` 与可选版本号，产物上传到 **Actions Artifacts**（保留 30 天，不创建 Release）。
+
+> 首次使用请确认 GitHub 仓库 `Settings → Actions → General → Workflow permissions` 已设为 **Read and write permissions**，以便自动创建 Draft Release 并上传附件。
+
 ## 常见问题
 
 ### 提示 `Unable to locate idf.py`

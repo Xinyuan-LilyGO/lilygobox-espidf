@@ -1,0 +1,271 @@
+name: Build & Release Firmware
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      board:
+        description: "Target board to build"
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - t-display-p4-v1
+          - t-display-p4-v2
+          - t-display-p4-air
+          - t-glasses-p4
+      channel:
+        description: "Release channel override"
+        required: true
+        type: choice
+        default: stable
+        options:
+          - stable
+          - beta
+          - alpha
+      version:
+        description: "Optional firmware version override (e.g. 1.2.5 or 1.2.5-beta.1)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare build matrix
+    runs-on: ubuntu-latest
+    outputs:
+      boards: ${{ steps.meta.outputs.boards }}
+      version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve boards, version, and channel
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_BOARD: ${{ inputs.board }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          event_name = os.environ["EVENT_NAME"]
+          ref_name = os.environ["REF_NAME"]
+          registry = json.loads(Path("boards/boards.json").read_text(encoding="utf-8"))
+          all_boards = list(registry.keys())
+
+          if event_name == "push":
+              boards = all_boards
+              version = ref_name[1:] if ref_name.startswith("v") else ref_name
+              lower_ver = version.lower()
+              if "-alpha" in lower_ver:
+                  channel = "alpha"
+                  prerelease = "true"
+              elif "-beta" in lower_ver:
+                  channel = "beta"
+                  prerelease = "true"
+              else:
+                  channel = "stable"
+                  prerelease = "false"
+          else:
+              selected = os.environ.get("INPUT_BOARD", "all").strip() or "all"
+              if selected == "all":
+                  boards = all_boards
+              elif selected in registry:
+                  boards = [selected]
+              else:
+                  raise SystemExit(f"Unknown board '{selected}'. Valid: {', '.join(all_boards)}")
+              version = os.environ.get("INPUT_VERSION", "").strip()
+              channel = os.environ.get("INPUT_CHANNEL", "stable").strip() or "stable"
+              prerelease = "true" if channel in ("alpha", "beta") else "false"
+
+          output_path = Path(os.environ["GITHUB_OUTPUT"])
+          with output_path.open("a", encoding="utf-8") as out:
+              out.write(f"boards={json.dumps(boards)}\n")
+              out.write(f"version={version}\n")
+              out.write(f"channel={channel}\n")
+              out.write(f"prerelease={prerelease}\n")
+          print(f"Resolved boards={boards}, version='{version}', channel={channel}, prerelease={prerelease}")
+          PY
+
+  build:
+    name: Build ${{ matrix.board }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v5.5.4
+    strategy:
+      fail-fast: false
+      matrix:
+        board: ${{ fromJSON(needs.prepare.outputs.boards) }}
+    steps:
+      - name: Checkout repository with public submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Mark workspace as safe for git
+        shell: bash
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Cache IDF Component Manager downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            /root/.cache/Espressif
+            ~/.cache/Espressif
+          key: idf-components-${{ hashFiles('main/idf_component.yml', 'libraries/*/idf_component.yml', 'boards/*.defaults') }}
+          restore-keys: |
+            idf-components-
+
+      - name: Build and merge firmware
+        shell: bash
+        env:
+          BOARD: ${{ matrix.board }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          source "${IDF_PATH}/export.sh"
+          cmd=(python3 build.py "$BOARD" --merge --no-clangd --channel "$CHANNEL")
+          if [ -n "$VERSION" ]; then
+            cmd+=(--version "$VERSION")
+          fi
+          echo "Running: ${cmd[*]}"
+          "${cmd[@]}"
+          ls -lh dist/
+
+      - name: Upload merged firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.board }}
+          path: dist/*.bin
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Create draft GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout git history for release notes
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all merged firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          pattern: firmware-*
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd release_assets
+          sha256sum *.bin | tee SHA256SUMS.txt
+
+      - name: Draft release notes from feat/fix commits
+        shell: bash
+        env:
+          CURRENT_TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          current_tag = os.environ["CURRENT_TAG"]
+          repo = os.environ["REPO"]
+
+          prev = subprocess.run(
+              ["git", "describe", "--tags", "--abbrev=0", "--match", "v*", f"{current_tag}^"],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          prev_tag = prev.stdout.strip() if prev.returncode == 0 else ""
+
+          rev_range = f"{prev_tag}..{current_tag}" if prev_tag else current_tag
+          log = subprocess.run(
+              ["git", "log", "--no-merges", "--pretty=format:%s", rev_range],
+              capture_output=True,
+              text=True,
+              check=True,
+          )
+
+          feats = []
+          fixes = []
+          for line in log.stdout.splitlines():
+              subject = line.strip()
+              if not subject:
+                  continue
+              if re.match(r"^feat(\([^)]+\))?!?:\s*", subject):
+                  feats.append(f"- {subject}")
+              elif re.match(r"^fix(\([^)]+\))?!?:\s*", subject):
+                  fixes.append(f"- {subject}")
+
+          sections = [
+              f"<!-- Draft release generated by GitHub Actions. Please edit/summarize before publishing. -->",
+              "",
+          ]
+          if feats:
+              sections.extend(["### Features", "", *feats, ""])
+          if fixes:
+              sections.extend(["### Fixes", "", *fixes, ""])
+          if not feats and not fixes:
+              sections.extend([
+                  "### Changes",
+                  "",
+                  "- (Please summarize user-facing changes here before publishing.)",
+                  "",
+              ])
+
+          bins = sorted(p.name for p in Path("release_assets").glob("*.bin"))
+          if bins:
+              sections.extend(["### Firmware Assets", ""])
+              for name in bins:
+                  sections.append(f"- `{name}`")
+              sections.append("- `SHA256SUMS.txt`")
+              sections.append("")
+
+          if prev_tag:
+              sections.append(
+                  f"**Full Changelog**: https://github.com/{repo}/compare/{prev_tag}...{current_tag}"
+              )
+
+          Path("release_notes.md").write_text("\n".join(sections) + "\n", encoding="utf-8")
+          print(Path("release_notes.md").read_text(encoding="utf-8"))
+          PY
+
+      - name: Create draft release with firmware assets
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          name: ${{ github.ref_name }}
+          body_path: release_notes.md
+          files: release_assets/*
