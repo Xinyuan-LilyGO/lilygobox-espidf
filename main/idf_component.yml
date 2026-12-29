@@ -1,7 +1,7 @@
 dependencies:
   idf: ">=5.5.4"
 
-  cpp_bus_driver:
+  llgok/cpp_bus_driver:
     override_path: "../libraries/cpp_bus_driver"
 
   lilygo_device_driver:
