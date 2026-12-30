@@ -47,7 +47,14 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-`COMx` 是串口占位符，请替换为开发板端口。其他系统使用对应的串口设备名称。构建结果位于 `build`，分区布局见 [partitions_esp32p4.csv](../partitions_esp32p4.csv)。
+`COMx` 是串口占位符，请替换为开发板端口。其他系统使用对应的串口设备名称。构建结果位于 `build`。
+
+### 分区布局
+
+| 板卡 | 分区表 | `ota_0` / `ota_1` | `storage`（LittleFS） | 说明 |
+| --- | --- | --- | --- | --- |
+| T-Display-P4 V1 | [partitions_esp32p4.csv](../partitions_esp32p4.csv) | 各 `6M` | `3968K` | 已发布老设备保持不变，保证无缝 OTA |
+| T-Display-P4 V2 / Air / T-Glasses-P4 | [partitions_esp32p4_v2.csv](../partitions_esp32p4_v2.csv) | 各 `6848K` | `2560K` | LoRa 聊天改为纯内存后释放空间，2560K 完整覆盖 C5/C6 从机 `1920K` 满载 OTA + `256K` 余量 + 清单与元数据开销 |
 
 普通升级应保留原有配置分区。更改分区布局或擦除整片 Flash 可能删除设置和授权信息，详见[本地存储](local-storage.md)。
 

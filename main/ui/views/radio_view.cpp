@@ -1545,6 +1545,7 @@ void RadioViewDeleteEventCallback(lv_event_t* event) {
       state->config.radio->DeactivateRadio();
     }
   }
+  app::GetRadioChatRepository().ClearAll();
   delete state;
 }
 
@@ -4059,7 +4060,7 @@ bool CreateRadioStorageSettingRow(lv_obj_t* page, RadioViewState* state) {
   }
   char path[192] = {};
   if (!app::GetRadioChatRepository().GetStorageDirectory(path, sizeof(path))) {
-    CopyBoundedString(path, sizeof(path), "Storage unavailable");
+    CopyBoundedString(path, sizeof(path), "RAM only (cleared on exit)");
   }
   lv_obj_t* subtitle =
       CreateLabel(row, path, theme::ActiveThemeColors().outline, Font24());

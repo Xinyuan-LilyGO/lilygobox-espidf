@@ -9,10 +9,10 @@
 | 文件 | 板卡名称 (`BOARD`) | 主控 | 无线协处理器 | 说明 |
 | --- | --- | --- | --- | --- |
 | `boards.json` | — | — | — | 板卡注册表（板卡全名、别名、目标芯片、配置叠加链） |
-| `t_display_p4_v1.defaults` | `t-display-p4-v1` | ESP32-P4 | ESP32-C6 | T-Display-P4 V1，RGB565 |
-| `t_display_p4_v2.defaults` | `t-display-p4-v2` | ESP32-P4 | ESP32-C5 | T-Display-P4 V2，RGB565 |
-| `t_display_p4_air.defaults` | `t-display-p4-air` | ESP32-P4 | ESP32-C5 | T-Display-P4-Air，RGB565 |
-| `t_glasses_p4.defaults` | `t-glasses-p4` | ESP32-P4 | ESP32-C5 | T-Glasses-P4，RGB888 |
+| `t_display_p4_v1.defaults` | `t-display-p4-v1` | ESP32-P4 (`v1.x`) | ESP32-C6 | T-Display-P4 V1，RGB565，旧分区表 `partitions_esp32p4.csv` |
+| `t_display_p4_v2.defaults` | `t-display-p4-v2` | ESP32-P4 (`v1.x`) | ESP32-C5 | T-Display-P4 V2，RGB565，新分区表 `partitions_esp32p4_v2.csv` |
+| `t_display_p4_air.defaults` | `t-display-p4-air` | ESP32-P4 (`v3.1+`) | ESP32-C5 | T-Display-P4-Air，RGB565，新分区表 `partitions_esp32p4_v2.csv` |
+| `t_glasses_p4.defaults` | `t-glasses-p4` | ESP32-P4 (`v3.1+`) | ESP32-C5 | T-Glasses-P4，RGB888，新分区表 `partitions_esp32p4_v2.csv` |
 
 ## 配置叠加顺序
 

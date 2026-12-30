@@ -31,23 +31,17 @@
 #include "app/storage/storage_internal.h"
 #include "app/storage/wifi_storage.h"
 #include "base/logger.h"
-#include "base/task.h"
 #include "esp_err.h"
 #include "esp_partition.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "freertos/task.h"
 #include "nvs_flash.h"
 
 namespace lilygo_box::app {
 namespace {
 
 constexpr size_t kMaximumShutdownFlushPasses = 3;
-constexpr uint32_t kLittleFsFlushMergeDelayMs = 400;
-constexpr uint32_t kLittleFsFlushRetryDelayMs = 2 * 1000;
-constexpr uint32_t kLittleFsStorageTaskStackBytes = 8 * 1024;
-constexpr UBaseType_t kLittleFsStorageTaskPriority = 1;
 constexpr const char* kNvsNamespace = "settings";
 
 struct StorageBackend {
@@ -92,8 +86,6 @@ StaticSemaphore_t g_cache_mutex_buffer;
 StaticSemaphore_t g_storage_io_mutex_buffer;
 SemaphoreHandle_t g_cache_mutex = nullptr;
 SemaphoreHandle_t g_storage_io_mutex = nullptr;
-std::atomic<TaskHandle_t> g_littlefs_storage_task{nullptr};
-std::atomic<bool> g_littlefs_flush_urgent{false};
 std::atomic<bool> g_application_nvs_initialized{false};
 uint32_t g_dirty_domains = 0;
 // 重启或关机最终检查期间拒绝新的 RAM 存储更新。
@@ -241,78 +233,7 @@ bool HasPendingNvsStorageWrites() {
 }
 
 /**
- * @brief 后台写入一批 Radio 聊天 LittleFS 数据
- * @return 本批写入成功或当前无待写数据返回 true
- */
-bool FlushLittleFsStorageBatch() {
-  if (g_storage_io_mutex == nullptr ||
-      xSemaphoreTake(g_storage_io_mutex, portMAX_DELAY) != pdTRUE) {
-    return false;
-  }
-  const bool success =
-      GetRadioChatRepository().FlushPending(kRadioChatPendingCapacity);
-  xSemaphoreGive(g_storage_io_mutex);
-  return success;
-}
-
-/**
- * @brief 执行 LittleFS 合并写入后台任务
- * @param context 未使用的任务上下文
- */
-void LittleFsStorageTaskEntry(void* context) {
-  static_cast<void>(context);
-  g_littlefs_storage_task.store(xTaskGetCurrentTaskHandle());
-  while (true) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    if (!g_littlefs_flush_urgent.exchange(false)) {
-      const TickType_t merge_start = xTaskGetTickCount();
-      const TickType_t merge_ticks = pdMS_TO_TICKS(kLittleFsFlushMergeDelayMs);
-      TickType_t elapsed = 0;
-      while (
-          !g_littlefs_flush_urgent.exchange(false) && elapsed < merge_ticks) {
-        ulTaskNotifyTake(pdTRUE, merge_ticks - elapsed);
-        elapsed = xTaskGetTickCount() - merge_start;
-      }
-    }
-
-    const bool success = FlushLittleFsStorageBatch();
-    RadioChatRepository& repository = GetRadioChatRepository();
-    if (!success) {
-      LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
-          "Background LittleFS flush failed, retry scheduled\n");
-    }
-    if (repository.HasPendingWrites()) {
-      if (!success) {
-        vTaskDelay(pdMS_TO_TICKS(kLittleFsFlushRetryDelayMs));
-      }
-      RequestLittleFsStorageFlush(true);
-    }
-  }
-}
-
-/**
- * @brief 启动 LittleFS 合并写入后台任务
- * @return 任务已经运行或创建成功返回 true
- */
-bool StartLittleFsStorageTask() {
-  if (g_littlefs_storage_task.load() != nullptr) {
-    return true;
-  }
-  TaskHandle_t task = nullptr;
-  const BaseType_t result = tasks::CreateInternal(LittleFsStorageTaskEntry,
-      "littlefs_save", kLittleFsStorageTaskStackBytes, nullptr,
-      kLittleFsStorageTaskPriority, &task);
-  if (result != pdPASS || task == nullptr) {
-    LogMessage(LogLevel::kError, __FILE__, __LINE__,
-        "Create LittleFS storage task failed\n");
-    return false;
-  }
-  g_littlefs_storage_task.store(task);
-  return true;
-}
-
-/**
- * @brief 在启动阶段将现有 Radio 配置的 LittleFS 聊天记录预载到 RAM
+ * @brief 在启动阶段初始化纯内存 Radio 聊天缓存
  */
 void InitRadioChatCache() {
   RadioChatRepository& repository = GetRadioChatRepository();
@@ -321,28 +242,8 @@ void InitRadioChatCache() {
         "Initialize Radio chat cache failed\n");
     return;
   }
-
-  auto preferences = memory::MakePsramObject<RadioPreferences>();
-  if (preferences == nullptr || !GetRadioPreferences(preferences.get())) {
-    LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
-        "Read Radio preferences for chat cache failed\n");
-    return;
-  }
-
-  std::array<uint32_t, kRadioProfileCapacity> profile_ids = {};
-  for (size_t index = 0; index < preferences->profile_count; ++index) {
-    profile_ids[index] = preferences->profiles[index].id;
-  }
-  if (!repository.LoadProfiles(
-          profile_ids.data(), preferences->profile_count)) {
-    LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
-        "Preload Radio chat history failed\n");
-    return;
-  }
   LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
-      "Radio chat cache loaded: profiles=%u, records=%u\n",
-      static_cast<unsigned>(preferences->profile_count),
-      static_cast<unsigned>(repository.GetCachedMessageCount()));
+      "Radio chat cache initialized (RAM only)\n");
 }
 
 bool EraseAllNvsPartitions() {
@@ -418,15 +319,7 @@ bool IsStorageDomainDirtyLocked(StorageDomain domain) {
 
 bool AreStorageUpdatesFrozenLocked() { return g_updates_frozen; }
 
-void RequestLittleFsStorageFlush(bool urgent) {
-  if (urgent) {
-    g_littlefs_flush_urgent.store(true);
-  }
-  const TaskHandle_t task = g_littlefs_storage_task.load();
-  if (task != nullptr) {
-    xTaskNotifyGive(task);
-  }
-}
+void RequestLittleFsStorageFlush(bool urgent) { static_cast<void>(urgent); }
 
 void InitStorage(
     radio::ChipMask supported_radio_chips, radio::ChipType primary_radio_chip) {
@@ -464,10 +357,6 @@ void InitStorage(
         "Initialize compass calibration storage failed\n");
   }
   InitRadioChatCache();
-  if (StartLittleFsStorageTask() &&
-      GetRadioChatRepository().HasPendingWrites()) {
-    RequestLittleFsStorageFlush(true);
-  }
 }
 
 bool HasPendingStorageWrites() {
