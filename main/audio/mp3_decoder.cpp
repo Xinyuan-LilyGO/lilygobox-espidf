@@ -16,7 +16,7 @@
 #include "base/memory.h"
 #include "base/task.h"
 #include "esp_audio_dec.h"
-#include "esp_audio_dec_default.h"
+#include "esp_mp3_dec.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/ringbuf.h"
@@ -566,7 +566,12 @@ Mp3PlaybackResult PlayMp3File(const char* path, PcmOutput* output) {
   }
   const size_t file_size = static_cast<size_t>(file_size_value);
 
-  esp_audio_dec_register_default();
+  if (esp_mp3_dec_register() != ESP_AUDIO_ERR_OK) {
+    LogMessage(LogLevel::kError, __FILE__, __LINE__,
+        "Unable to register the ESP MP3 decoder\n");
+    fclose(file);
+    return Mp3PlaybackResult::kDecoderFailed;
+  }
   esp_audio_dec_cfg_t decoder_config = {
       .type = ESP_AUDIO_TYPE_MP3,
       .cfg = nullptr,
@@ -576,7 +581,7 @@ Mp3PlaybackResult PlayMp3File(const char* path, PcmOutput* output) {
   if (esp_audio_dec_open(&decoder_config, &decoder) != ESP_AUDIO_ERR_OK) {
     LogMessage(LogLevel::kError, __FILE__, __LINE__,
         "Unable to open the ESP MP3 decoder\n");
-    esp_audio_dec_unregister_default();
+    esp_audio_dec_unregister(ESP_AUDIO_TYPE_MP3);
     fclose(file);
     return Mp3PlaybackResult::kDecoderFailed;
   }
@@ -593,7 +598,7 @@ Mp3PlaybackResult PlayMp3File(const char* path, PcmOutput* output) {
     LogMessage(LogLevel::kError, __FILE__, __LINE__,
         "MP3 playback buffers unavailable\n");
     esp_audio_dec_close(decoder);
-    esp_audio_dec_unregister_default();
+    esp_audio_dec_unregister(ESP_AUDIO_TYPE_MP3);
     fclose(file);
     return Mp3PlaybackResult::kDecoderFailed;
   }
@@ -603,7 +608,7 @@ Mp3PlaybackResult PlayMp3File(const char* path, PcmOutput* output) {
     LogMessage(LogLevel::kError, __FILE__, __LINE__,
         "Unable to start buffered MP3 output\n");
     esp_audio_dec_close(decoder);
-    esp_audio_dec_unregister_default();
+    esp_audio_dec_unregister(ESP_AUDIO_TYPE_MP3);
     fclose(file);
     return Mp3PlaybackResult::kOutputFailed;
   }
@@ -733,7 +738,7 @@ Mp3PlaybackResult PlayMp3File(const char* path, PcmOutput* output) {
   else if (buffered_output.Stopped()) playback_result = Mp3PlaybackResult::kStopped;
   fclose(file);
   esp_audio_dec_close(decoder);
-  esp_audio_dec_unregister_default();
+  esp_audio_dec_unregister(ESP_AUDIO_TYPE_MP3);
   const uint32_t elapsed_ms =
       CalculatePositionMs(base_position_ms, position_pcm_bytes, metadata);
   const LogLevel result_log_level =
