@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <mutex>
 
-#include "audio/new_notification_010_c2_b16_s44100.h"
+#include "audio/notification_sound.h"
 #include "base/logger.h"
 #include "base/task.h"
 #include "esp_codec_dev.h"
@@ -26,7 +26,7 @@ namespace {
 
 constexpr uint8_t kAudioVolumeMax = 100;
 constexpr size_t kSpeakerPlaybackChunkBytes = 4096;
-constexpr uint32_t kSpeakerPlaybackTaskStackBytes = 4 * 1024;
+constexpr uint32_t kSpeakerPlaybackTaskStackBytes = 8 * 1024;
 constexpr uint32_t kAudioFilePlaybackTaskStackBytes = 8 * 1024;
 constexpr UBaseType_t kSpeakerPlaybackTaskPriority = 3;
 constexpr uint32_t kPausedAudioReadyTimeoutMs = 1000;
@@ -90,8 +90,7 @@ bool TDisplayP4Device::PlaySpeakerTone(size_t* bytes_written) {
     return false;
   }
 
-  const auto* audio_data = reinterpret_cast<const uint8_t*>(c2_b16_s44100);
-  const size_t audio_size = sizeof(c2_b16_s44100);
+  const size_t audio_size = audio::NotificationSoundTotalPcmBytes();
   speaker_.total_bytes.store(audio_size);
   const size_t frame_size =
       (kSpeakerPlaybackBitsPerSample / 8) * kSpeakerPlaybackChannelCount;
@@ -99,35 +98,34 @@ bool TDisplayP4Device::PlaySpeakerTone(size_t* bytes_written) {
       ((audio_size / frame_size) * 1000U) / kSpeakerPlaybackSampleRateHz;
 
   LogMessage(LogLevel::kDebug, __FILE__, __LINE__,
-      "ES8389 speaker playback: bytes=%u, sample_rate=%u, channels=%u, "
+      "ES8389 speaker playback: pcm_bytes=%u, sample_rate=%u, channels=%u, "
       "duration=%u ms\n",
       static_cast<unsigned int>(audio_size),
       static_cast<unsigned int>(kSpeakerPlaybackSampleRateHz),
       static_cast<unsigned int>(kSpeakerPlaybackChannelCount),
       static_cast<unsigned int>(duration_ms));
 
-  size_t total_written = 0;
-  while (total_written < audio_size && !speaker_.stop_requested.load() &&
-         !speaker_.tone_overlay_stop_requested.load()) {
-    const size_t write_size =
-        std::min(kSpeakerPlaybackChunkBytes, audio_size - total_written);
-    const size_t written =
-        CodecWrite(audio_data + total_written, write_size) ? write_size : 0;
-    if (written == 0) {
-      LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
-          "ES8389 WriteI2s failed, written=%u/%u\n",
-          static_cast<unsigned int>(total_written),
-          static_cast<unsigned int>(audio_size));
-      return false;
-    }
-    total_written += written;
-    if (bytes_written != nullptr) {
-      *bytes_written = total_written;
-    }
-    speaker_.bytes_written.store(total_written);
-  }
-
-  return true;
+  struct ToneContext {
+    TDisplayP4Device* self;
+    size_t written = 0;
+  } ctx{this};
+  return audio::PlayNotificationSound(
+      kSpeakerPlaybackChunkBytes, &ctx,
+      [](void* raw_ctx, const uint8_t* data, size_t size) -> size_t {
+        auto* c = static_cast<ToneContext*>(raw_ctx);
+        if (!CodecWrite(data, size)) {
+          return 0;
+        }
+        c->written += size;
+        c->self->speaker_.bytes_written.store(c->written);
+        return size;
+      },
+      [](void* raw_ctx) -> bool {
+        auto* c = static_cast<ToneContext*>(raw_ctx);
+        return c->self->speaker_.stop_requested.load() ||
+               c->self->speaker_.tone_overlay_stop_requested.load();
+      },
+      bytes_written);
 }
 
 bool TDisplayP4Device::StartSpeakerTone() {
@@ -151,7 +149,7 @@ bool TDisplayP4Device::StartSpeakerTone() {
   speaker_.completed.store(false);
   speaker_.success.store(false);
   speaker_.bytes_written.store(0);
-  speaker_.total_bytes.store(sizeof(c2_b16_s44100));
+  speaker_.total_bytes.store(audio::NotificationSoundTotalPcmBytes());
   speaker_.loop_enabled.store(false);
   speaker_.stop_requested.store(false);
   speaker_.paused.store(false);
@@ -201,7 +199,7 @@ bool TDisplayP4Device::StartSpeakerToneLoop() {
   speaker_.completed.store(false);
   speaker_.success.store(false);
   speaker_.bytes_written.store(0);
-  speaker_.total_bytes.store(sizeof(c2_b16_s44100));
+  speaker_.total_bytes.store(audio::NotificationSoundTotalPcmBytes());
   speaker_.paused.store(false);
   speaker_.playback_kind.store(SpeakerState::PlaybackKind::kToneLoop);
 
@@ -484,7 +482,7 @@ bool TDisplayP4Device::StartPausedAudioSpeakerTone(bool loop_enabled) {
   speaker_.completed.store(false);
   speaker_.success.store(false);
   speaker_.bytes_written.store(0);
-  speaker_.total_bytes.store(sizeof(c2_b16_s44100));
+  speaker_.total_bytes.store(audio::NotificationSoundTotalPcmBytes());
 
   const BaseType_t result = tasks::CreateInternal(PausedAudioSpeakerToneTaskEntry,
       "speaker_overlay", kSpeakerPlaybackTaskStackBytes, this,
