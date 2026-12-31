@@ -25,7 +25,7 @@ LVGL 线程桥接为每次单击发送一对完整的按下/释放事件；短�
 | 焦点框主题 | `main/ui/theme/encoder_focus_style.h`、`main/ui/theme/encoder_focus_style.cpp` |
 | 核心 UI 视图 | `main/ui/ui_manager.h`、`main/ui/ui_manager.cpp`、`main/ui/views/lock_screen_view.h`、`main/ui/views/lock_screen_view.cpp`、`main/ui/views/first_boot_welcome_view.cpp`、`main/ui/views/settings_view.cpp`、`main/ui/views/settings/settings_connections_view.cpp`、`main/ui/views/cit_view.cpp` |
 | 主机与跨板卡测试 | `tools/tests/encoder_navigation/CMakeLists.txt`、`tools/tests/encoder_navigation/lv_conf.h`、`tools/tests/encoder_navigation/encoder_navigation_tests.cpp`、`tools/tests/encoder_navigation/test_assets.cpp`、`tools/tests/encoder_navigation/check_boards.py`、`tools/tests/encoder_navigation/README.md` |
-| 文档 | `docs/aw93307_encoder_navigation.md` |
+| 文档 | `docs/aw93307-encoder-navigation.md` |
 
 电源菜单原有的返回注册已使其自动成为编码器作用域，两个原生按钮无需修改 `power_menu_view.cpp`。现有 `CMakeLists.txt` 的目录发现机制会自动纳入新增的公共及板级 `.cpp` 文件；`T-Display-P4` 与 `Air` 的既有设备实现文件未作任何改动。
 
