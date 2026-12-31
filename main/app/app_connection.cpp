@@ -44,7 +44,7 @@ namespace {
 constexpr int kDiscoveryPort = 18463;
 constexpr int kWebSocketPort = 18464;
 constexpr int64_t kConfirmMs = 60000;
-constexpr int64_t kHeartbeatMs = 15000;
+constexpr int64_t kHeartbeatMs = 10000;
 constexpr size_t kMaxMessageBytes = 1024;
 char g_model_version[65] = {};
 
