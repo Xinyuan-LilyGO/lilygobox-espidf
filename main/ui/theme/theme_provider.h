@@ -61,13 +61,13 @@ struct ThemeColors {
   uint32_t wallpaper_layer_4 = 0x9F9F9F;
 };
 
-// 不随亮暗主题变化的界面颜色。
+// 不随亮暗主题变化的系统强调色与固定界面颜色。
 struct FixedUiColors {
-  uint32_t action = 0x3F82F6;
-  uint32_t action_pressed = 0x2F73E8;
-  uint32_t action_disabled = 0xBFD7FB;
-  uint32_t action_container = 0xE8F3FF;
-  uint32_t action_container_pressed = 0xD8E9FF;
+  uint32_t action = 0x6D58C4;
+  uint32_t action_pressed = 0x5B47B0;
+  uint32_t action_disabled = 0xC9C0E8;
+  uint32_t action_container = 0xEFEBFB;
+  uint32_t action_container_pressed = 0xE2DBF7;
   uint32_t on_action = 0xFFFFFF;
   uint32_t error = 0xFF3B30;
   uint32_t error_container = 0xFF3B30;
@@ -78,11 +78,11 @@ struct FixedUiColors {
   uint32_t home_icon_glow = 0x242424;
   uint32_t startup_background = 0x000000;
   uint32_t startup_text = 0xFFFFFF;
-  uint32_t power_off_charging = 0x27C769;
+  uint32_t power_off_charging = 0x28B44D;
   uint32_t power_off_charging_critical = 0xFF3B30;
   uint32_t status_bar_background = 0x000000;
   uint32_t status_bar_text = 0xFFFFFF;
-  uint32_t status_bar_battery_charging = 0x27C769;
+  uint32_t status_bar_battery_charging = 0x28B44D;
   uint32_t status_bar_battery_low = 0xFF3B30;
   uint32_t lock_screen_text = 0xFFFFFF;
   uint32_t camera_background = 0x000000;

@@ -12,6 +12,7 @@
 #include "app/system_status_cache.h"
 #include "base/logger.h"
 #include "hal/providers/battery_management_provider.h"
+#include "ui/resources/fonts/font_assets.h"
 #include "ui/resources/fonts/icon_assets.h"
 #include "ui/views/settings/settings_basic_view_common.h"
 
@@ -36,14 +37,14 @@ constexpr int kBatteryFillRadius = 0;
 constexpr int kBatteryMainTextTop = 42;
 constexpr int kBatteryStatusTextTop = 128;
 #endif
-constexpr int kBatteryStatusIconLeft = kBatteryCardInnerPadding - 8;
-constexpr int kBatteryStatusIconTop = kBatteryStatusTextTop - 2;
+constexpr int kBatteryStatusIconLeft = kBatteryCardInnerPadding - 2;
+constexpr int kBatteryStatusIconTop = kBatteryStatusTextTop + 3;
 constexpr int kBatteryStatusChargingTextLeft = kBatteryCardInnerPadding + 24;
 constexpr int kBatteryStatusFastChargingTextLeft =
     kBatteryStatusChargingTextLeft - 2;
 constexpr int kBatteryFastStatusIconZoom = 197;
 constexpr int kBatteryLowThresholdPercent = 20;
-constexpr uint32_t kBatteryFillColor = 0x27C769;
+constexpr uint32_t kBatteryFillColor = 0x28B44D;
 constexpr uint32_t kBatteryLowColor = 0xFF3B30;
 constexpr uint32_t kBatteryRestColor = 0xB8EFC8;
 constexpr uint32_t kBatteryLowRestColor = 0xF6B2AE;
@@ -232,15 +233,15 @@ void UpdateBatteryOverview(
           fast_charging ? kBatteryFastStatusIconZoom : LV_ZOOM_NONE,
           LV_PART_MAIN);
       lv_obj_set_pos(state->battery_overview_status_icon_label,
-          fast_charging ? kBatteryStatusIconLeft + 4
+          fast_charging ? kBatteryStatusIconLeft + 2
                         : kBatteryStatusIconLeft,
-          fast_charging ? kBatteryStatusIconTop - 2
+          fast_charging ? kBatteryStatusIconTop - 3
                         : kBatteryStatusIconTop);
       if (state->battery_overview_fast_status_icon_label != nullptr) {
         lv_obj_set_pos(state->battery_overview_fast_status_icon_label,
-            fast_charging ? kBatteryStatusIconLeft + 3
+            fast_charging ? kBatteryStatusIconLeft - 2
                           : kBatteryStatusIconLeft - 1,
-            fast_charging ? kBatteryStatusIconTop + 6
+            fast_charging ? kBatteryStatusIconTop + 3
                           : kBatteryStatusIconTop + 3);
         if (fast_charging) {
           lv_obj_clear_flag(
@@ -662,8 +663,8 @@ bool CreateBatteryOverviewCard(
   lv_obj_set_pos(time_label, kBatteryCardInnerPadding, kBatteryMainTextTop);
   state->battery_overview_time_label = time_label;
 
-  lv_obj_t* status_icon_label = CreateLabel(
-      card, icon::kBolt, lv_color_hex(kBatteryTextColor), MaterialIconFont32());
+  lv_obj_t* status_icon_label = CreateLabel(card, icon::kBolt,
+      lv_color_hex(kBatteryTextColor), &lvgl_font_material_symbols_22);
   if (status_icon_label == nullptr) {
     return false;
   }
@@ -671,8 +672,8 @@ bool CreateBatteryOverviewCard(
       status_icon_label, kBatteryStatusIconLeft, kBatteryStatusIconTop);
   state->battery_overview_status_icon_label = status_icon_label;
 
-  lv_obj_t* fast_status_icon_label = CreateLabel(
-      card, icon::kBolt, lv_color_hex(kBatteryTextColor), MaterialIconFont32());
+  lv_obj_t* fast_status_icon_label = CreateLabel(card, icon::kBolt,
+      lv_color_hex(kBatteryTextColor), &lvgl_font_material_symbols_22);
   if (fast_status_icon_label == nullptr) {
     return false;
   }
