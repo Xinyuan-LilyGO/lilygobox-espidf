@@ -3768,9 +3768,13 @@ void RunUpdateTask() {
     expected_wireless_cache = !State().local_main_source && State().snapshot.wireless_cached;
     UnlockManager();
   }
-  // 检查阶段已经完成完整校验；这里仅做不显示进度的轻量元数据保护检查。
+  // 复用缓存时始终强制执行完整性与镜像校验，防止仅凭 256B 文件头误判半写入/损坏分区。
+  if (main_update_required && State().reuse_cache) {
+    SetFirmwareUpdateOperation(FirmwareUpdateOperation::kVerifyingMain,
+        "Verifying cached Main firmware");
+  }
   const bool main_cached = !main_update_required ||
-      (State().reuse_cache && InspectMainFirmwareCache(manifest, false));
+      (State().reuse_cache && InspectMainFirmwareCache(manifest, true));
   if (HandlePendingDownloadInterruption()) return;
   if (State().reuse_cache && !main_cached &&
       (expected_main_cache || manifest.main_url_count == 0)) {
@@ -3779,9 +3783,13 @@ void RunUpdateTask() {
     FinishWorker();
     return;
   }
+  if (wireless_update_required && State().reuse_cache) {
+    SetFirmwareUpdateOperation(FirmwareUpdateOperation::kVerifyingWireless,
+        "Verifying cached Wireless firmware");
+  }
   const bool wireless_cached = !wireless_update_required ||
       (State().reuse_cache &&
-          InspectWirelessFirmware(kWirelessFirmwarePath, manifest, false));
+          InspectWirelessFirmware(kWirelessFirmwarePath, manifest, true));
   if (HandlePendingDownloadInterruption()) return;
   if (State().reuse_cache && !wireless_cached &&
       (expected_wireless_cache || manifest.wireless_url_count == 0)) {
@@ -3932,7 +3940,9 @@ void RunInstallTask(bool payload_verified) {
         prepared_main_partition != nullptr &&
         esp_ota_get_partition_description(
             prepared_main_partition, &staged_app) == ESP_OK &&
-        ValidateMainFirmwareImage(staged_app, manifest);
+        ValidateMainFirmwareImage(staged_app, manifest) &&
+        (payload_verified ||
+            InspectMainFirmwareCache(manifest, true));
     if (!image_valid) {
       SetFailure("Prepared Main firmware is unavailable", false,
           FirmwareUpdateFailureComponent::kMain);

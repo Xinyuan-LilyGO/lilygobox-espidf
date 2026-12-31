@@ -2253,16 +2253,24 @@ void UiManager::RefreshLocalFirmwarePrompt() {
   using Operation = app::FirmwareUpdateOperation;
   const bool received_all = transferring && snapshot.total_bytes > 0 &&
                             snapshot.received_bytes >= snapshot.total_bytes;
-  const bool show_progress = transferring && !received_all &&
-                             snapshot.operation == Operation::kNone;
+  const bool cancelling =
+      std::strcmp(snapshot.message, "Cancelling update") == 0;
+  const bool verifying = snapshot.operation == Operation::kVerifyingWireless ||
+                         snapshot.operation == Operation::kVerifyingMain ||
+                         snapshot.operation == Operation::kPreparingInstall ||
+                         received_all;
+  const bool show_progress = !cancelling && transferring && !received_all &&
+                             snapshot.operation == Operation::kNone &&
+                             snapshot.total_bytes > 0;
   const bool prepared = snapshot.stage == Stage::kReadyToInstall && !snapshot.busy;
   const bool installing = snapshot.stage == Stage::kInstallingWireless ||
                           snapshot.stage == Stage::kRestarting ||
                           (snapshot.stage == Stage::kReadyToInstall && snapshot.busy);
-  if (!snapshot.local_update || snapshot.cancelled ||
-      (!transferring && !prepared && !installing) || root_screen_ == nullptr ||
-      lock_screen_ != nullptr || startup_screen_ != nullptr ||
-      first_boot_welcome_screen_ != nullptr || power_menu_ != nullptr ||
+  if (snapshot.cancelled ||
+      (!transferring && !prepared && !installing && !cancelling) ||
+      root_screen_ == nullptr || lock_screen_ != nullptr ||
+      startup_screen_ != nullptr || first_boot_welcome_screen_ != nullptr ||
+      power_menu_ != nullptr ||
       IsPromptDialogVisible(&keyboard_expansion_unavailable_prompt_)) {
     if (local_firmware_prompt_.overlay != nullptr) {
       lv_obj_add_flag(local_firmware_prompt_.overlay, LV_OBJ_FLAG_HIDDEN);
@@ -2272,9 +2280,13 @@ void UiManager::RefreshLocalFirmwarePrompt() {
   }
   if (local_firmware_prompt_.closing) return;
   char subtitle[192] = {};
-  if (prepared) {
+  if (cancelling) {
+    std::snprintf(subtitle, sizeof(subtitle), "Cancelling update...");
+  } else if (prepared) {
     std::snprintf(subtitle, sizeof(subtitle),
-        "Transfer verified.\nConfirm restart in the app.");
+        snapshot.local_update
+            ? "Transfer verified.\nConfirm restart in the app."
+            : "Download verified.\nRestart to install the update.");
   } else if (installing) {
     std::snprintf(subtitle, sizeof(subtitle), "Installing and restarting...\nDo not power off.");
   } else if (snapshot.operation == Operation::kVerifyingWireless) {
@@ -2288,9 +2300,16 @@ void UiManager::RefreshLocalFirmwarePrompt() {
   } else if (received_all) {
     std::snprintf(subtitle, sizeof(subtitle),
         "Firmware received.\nWaiting for verification...");
+  } else if (snapshot.total_bytes == 0) {
+    std::snprintf(subtitle, sizeof(subtitle), "%s %s...",
+        snapshot.local_update ? "Receiving" : "Downloading",
+        snapshot.stage == Stage::kDownloadingMain ? "main firmware"
+                                                  : "wireless firmware");
   } else {
-    std::snprintf(subtitle, sizeof(subtitle), "Receiving %s\n%.2f MB / %.2f MB",
-        snapshot.stage == Stage::kDownloadingMain ? "main firmware" : "wireless firmware",
+    std::snprintf(subtitle, sizeof(subtitle), "%s %s\n%.2f MB / %.2f MB",
+        snapshot.local_update ? "Receiving" : "Downloading",
+        snapshot.stage == Stage::kDownloadingMain ? "main firmware"
+                                                  : "wireless firmware",
         static_cast<double>(snapshot.received_bytes) / (1024.0 * 1024.0),
         static_cast<double>(snapshot.total_bytes) / (1024.0 * 1024.0));
   }
@@ -2298,13 +2317,27 @@ void UiManager::RefreshLocalFirmwarePrompt() {
   config.title = "Firmware update";
   config.subtitle = subtitle;
   config.body_min_height = show_progress ? 64 : 0;
-  config.cancel_text = "Cancel";
-  config.confirm_text = nullptr;
+  config.dismiss_on_overlay_click = false;
+  config.dismiss_on_back = false;
+  config.close_on_cancel = false;
+  config.cancel_text = cancelling ? "Cancelling..." : "Cancel";
+  config.confirm_text =
+      (!cancelling && prepared && !snapshot.local_update) ? "Restart" : nullptr;
+  config.confirm_background_color = theme::FixedColors().action;
+  config.confirm_pressed_color = theme::FixedColors().action_pressed;
+  config.confirm_text_color = theme::FixedColors().on_action;
   config.cancel_callback = [](void*) {
     app::FirmwareUpdateManager::Instance().Cancel();
   };
+  config.confirm_callback = [](void*) {
+    app::FirmwareUpdateManager::Instance().InstallAndRestart();
+  };
   if (IsPromptDialogVisible(&local_firmware_prompt_)) {
-    if (UpdatePromptDialog(&local_firmware_prompt_, config) == nullptr) return;
+    if (UpdatePromptDialog(&local_firmware_prompt_, config) == nullptr) {
+      // 按钮数量变化时重建弹窗（例如从单按钮下载切到确认重启双按钮）。
+      ClosePromptDialog(&local_firmware_prompt_);
+      return;
+    }
   } else if (ShowPromptDialog(root_screen_, &local_firmware_prompt_, config) == nullptr) {
     return;
   }
@@ -2335,8 +2368,13 @@ void UiManager::RefreshLocalFirmwarePrompt() {
       lv_obj_align_to(percentage_label, progress, LV_ALIGN_OUT_BOTTOM_RIGHT, 0, 8);
     }
   }
-  if (installing) lv_obj_add_state(local_firmware_prompt_.cancel_button, LV_STATE_DISABLED);
-  else lv_obj_remove_state(local_firmware_prompt_.cancel_button, LV_STATE_DISABLED);
+  if (local_firmware_prompt_.cancel_button != nullptr) {
+    if (installing || verifying || cancelling) {
+      lv_obj_add_state(local_firmware_prompt_.cancel_button, LV_STATE_DISABLED);
+    } else {
+      lv_obj_remove_state(local_firmware_prompt_.cancel_button, LV_STATE_DISABLED);
+    }
+  }
 }
 
 /**
@@ -2347,10 +2385,21 @@ void UiManager::RefreshAppConnectionPrompt() {
   const auto status = app::ReadAppConnectionStatus();
   // connected 仅在认证完成并成功发送就绪响应后置位，不以 Wi-Fi/待确认代替。
   status_bar_.SetAppConnected(status.connected);
+  const auto firmware_snapshot =
+      app::FirmwareUpdateManager::Instance().GetSnapshot();
+  const bool firmware_active =
+      !firmware_snapshot.cancelled &&
+      (firmware_snapshot.stage == app::FirmwareUpdateStage::kDownloadingMain ||
+          firmware_snapshot.stage ==
+              app::FirmwareUpdateStage::kDownloadingWireless ||
+          firmware_snapshot.stage ==
+              app::FirmwareUpdateStage::kInstallingWireless ||
+          firmware_snapshot.stage == app::FirmwareUpdateStage::kReadyToInstall ||
+          firmware_snapshot.stage == app::FirmwareUpdateStage::kRestarting);
   const bool blocked = root_screen_ == nullptr || lock_screen_ != nullptr ||
       startup_screen_ != nullptr ||
       first_boot_welcome_screen_ != nullptr || power_menu_ != nullptr ||
-      app::FirmwareUpdateManager::Instance().IsLocalUpdateActive();
+      firmware_active;
   if (blocked || !status.pending || app_connection_request_ != status.request_id) {
     ClosePromptDialog(&app_connection_prompt_);
     app_connection_request_ = 0;
@@ -2376,10 +2425,20 @@ void UiManager::RefreshBleProvisioningPrompt() {
   status_bar_.SetBluetoothActive(app::IsBleProvisioningActive());
   char pin[7]{};
   const uint32_t request_id = app::ReadBleProvisioningApprovalRequest(pin, sizeof(pin));
+  const auto firmware_snapshot =
+      app::FirmwareUpdateManager::Instance().GetSnapshot();
+  const bool firmware_active =
+      !firmware_snapshot.cancelled &&
+      (firmware_snapshot.stage == app::FirmwareUpdateStage::kDownloadingMain ||
+          firmware_snapshot.stage ==
+              app::FirmwareUpdateStage::kDownloadingWireless ||
+          firmware_snapshot.stage ==
+              app::FirmwareUpdateStage::kInstallingWireless ||
+          firmware_snapshot.stage == app::FirmwareUpdateStage::kReadyToInstall ||
+          firmware_snapshot.stage == app::FirmwareUpdateStage::kRestarting);
   const bool blocked = root_screen_ == nullptr || lock_screen_ != nullptr ||
       startup_screen_ != nullptr || first_boot_welcome_screen_ != nullptr ||
-      power_menu_ != nullptr ||
-      app::FirmwareUpdateManager::Instance().IsLocalUpdateActive();
+      power_menu_ != nullptr || firmware_active;
   app::SetBleProvisioningApprovalAvailable(!blocked);
   if (blocked || request_id != ble_provisioning_request_) {
     ClosePromptDialog(&ble_provisioning_prompt_);

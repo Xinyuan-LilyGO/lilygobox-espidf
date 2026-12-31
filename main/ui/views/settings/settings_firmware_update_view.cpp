@@ -564,6 +564,8 @@ void RefreshFirmwareUpdateView(SettingsViewState* state) {
       snapshot.stage == app::FirmwareUpdateStage::kDownloadingMain;
   const bool installing_wireless =
       snapshot.stage == app::FirmwareUpdateStage::kInstallingWireless;
+  const bool restarting =
+      snapshot.stage == app::FirmwareUpdateStage::kRestarting;
   const bool paused = snapshot.stage == app::FirmwareUpdateStage::kPaused;
   const bool ready =
       snapshot.stage == app::FirmwareUpdateStage::kReadyToInstall;
@@ -574,9 +576,13 @@ void RefreshFirmwareUpdateView(SettingsViewState* state) {
       (!snapshot.wireless_update_available || snapshot.wireless_cached);
   const bool processing =
       snapshot.operation != app::FirmwareUpdateOperation::kNone;
-  const bool finishing_download = downloading && snapshot.progress_percent >= 100;
   const bool cancelling =
       std::strcmp(snapshot.message, "Cancelling update") == 0;
+  // 活跃更新由全局锁定弹窗承载，底层按钮保持静态原样，不再变色或切换进度文案。
+  const bool modal_active =
+      !snapshot.cancelled &&
+      (downloading || installing_wireless || ready || restarting || cancelling ||
+          (snapshot.busy && processing));
   const bool current_page_active = state->firmware_update_page_index == 0;
   SetFirmwareObjectVisible(state->firmware_update_download_button, true);
   char button_text[64] = {};
@@ -587,12 +593,9 @@ void RefreshFirmwareUpdateView(SettingsViewState* state) {
     } else if (scanning) {
       std::snprintf(button_text, sizeof(button_text), "%.63s",
           processing ? snapshot.message : "Checking...");
-    } else if (ready) {
-      std::snprintf(button_text, sizeof(button_text), "Installation pending");
-    } else if (processing) {
-      std::snprintf(button_text, sizeof(button_text), "%.63s", snapshot.message);
-    } else if (finishing_download) {
-      std::snprintf(button_text, sizeof(button_text), "Finishing download...");
+    } else if (modal_active) {
+      std::snprintf(button_text, sizeof(button_text), "Check again");
+      button_enabled = true;
     } else if (snapshot.busy) {
       std::snprintf(button_text, sizeof(button_text), "Update in progress");
     } else if (manual_update_required) {
@@ -601,32 +604,17 @@ void RefreshFirmwareUpdateView(SettingsViewState* state) {
       std::snprintf(button_text, sizeof(button_text), "Check again");
       button_enabled = true;
     }
+  } else if (modal_active) {
+    std::snprintf(button_text, sizeof(button_text), "%s",
+        all_required_firmware_cached || ready
+            ? "Restart and update now"
+            : "Download firmware");
+    button_enabled = true;
   } else {
     button_enabled = !snapshot.busy && snapshot.device_supported && !paused &&
         !manual_update_required;
     if (manual_update_required) {
       std::snprintf(button_text, sizeof(button_text), "Manual update required");
-    } else if (cancelling) {
-      std::snprintf(button_text, sizeof(button_text), "Cancelling...");
-    } else if (processing) {
-      switch (snapshot.operation) {
-        case app::FirmwareUpdateOperation::kVerifyingMain:
-          std::snprintf(button_text, sizeof(button_text), "Verifying Main firmware...");
-          break;
-        case app::FirmwareUpdateOperation::kVerifyingWireless:
-          std::snprintf(button_text, sizeof(button_text), "Verifying Wireless firmware...");
-          break;
-        case app::FirmwareUpdateOperation::kPreparingInstall:
-          std::snprintf(button_text, sizeof(button_text), "Preparing installation...");
-          break;
-        default:
-          std::snprintf(button_text, sizeof(button_text), "Processing firmware...");
-          break;
-      }
-      button_enabled = false;
-    } else if (finishing_download) {
-      std::snprintf(button_text, sizeof(button_text), "Finishing download...");
-      button_enabled = false;
     } else if (snapshot.local_update && !snapshot.busy && !ready && !paused) {
       std::snprintf(button_text, sizeof(button_text), "Check online for updates");
     } else {
@@ -642,32 +630,9 @@ void RefreshFirmwareUpdateView(SettingsViewState* state) {
               all_required_firmware_cached
                   ? "Restart and update now" : "Download firmware");
           break;
-        case app::FirmwareUpdateStage::kDownloadingWireless:
-          std::snprintf(button_text, sizeof(button_text),
-              "Downloading Wireless firmware  %d%%", snapshot.progress_percent);
-          break;
-        case app::FirmwareUpdateStage::kInstallingWireless:
-          std::snprintf(button_text, sizeof(button_text),
-              "Writing Wireless firmware  %d%%", snapshot.progress_percent);
-          break;
-        case app::FirmwareUpdateStage::kDownloadingMain:
-          std::snprintf(button_text, sizeof(button_text),
-              "Downloading Main firmware  %d%%", snapshot.progress_percent);
-          break;
         case app::FirmwareUpdateStage::kPaused:
           std::snprintf(button_text, sizeof(button_text),
               "Download paused  %d%%", snapshot.progress_percent);
-          break;
-        case app::FirmwareUpdateStage::kReadyToInstall:
-          if (snapshot.local_update) {
-            std::snprintf(button_text, sizeof(button_text), "Confirm restart in the app");
-            button_enabled = false;
-          } else {
-            std::snprintf(button_text, sizeof(button_text), "Restart and update now");
-          }
-          break;
-        case app::FirmwareUpdateStage::kRestarting:
-          std::snprintf(button_text, sizeof(button_text), "Restarting...");
           break;
         case app::FirmwareUpdateStage::kFailed:
           std::snprintf(button_text, sizeof(button_text),
@@ -690,34 +655,20 @@ void RefreshFirmwareUpdateView(SettingsViewState* state) {
     lv_obj_add_state(state->firmware_update_download_button, LV_STATE_DISABLED);
   }
 
-  const bool show_progress =
-      !current_page_active && !processing && !finishing_download &&
-      (downloading || installing_wireless || paused);
-  SetFirmwareObjectVisible(state->firmware_update_progress_fill, show_progress);
-  if (show_progress) {
-    const int button_width =
-        lv_obj_get_width(state->firmware_update_download_button);
-    const int fill_width = std::max(
-        1, button_width * std::clamp(snapshot.progress_percent, 0, 100) / 100);
-    lv_obj_set_width(state->firmware_update_progress_fill, fill_width);
-  }
+  // 活跃更新的进度和取消由全局锁定弹窗统一承载，底层页不再重复渲染。
+  SetFirmwareObjectVisible(state->firmware_update_progress_fill, false);
   lv_obj_set_style_bg_color(state->firmware_update_download_button,
-      lv_color_hex(show_progress ? SettingsThemeColors().surface_container_high
-                                 : theme::FixedColors().action),
-      LV_PART_MAIN);
+      lv_color_hex(theme::FixedColors().action), LV_PART_MAIN);
   lv_obj_set_style_text_color(state->firmware_update_download_button_label,
       lv_color_hex(theme::FixedColors().on_action), LV_PART_MAIN);
   lv_obj_move_to_index(state->firmware_update_download_button_label, -1);
 
-  const bool show_cancel =
-      !current_page_active && (downloading || paused || ready);
+  const bool show_cancel = !current_page_active && paused;
   // 有效缓存只提供复用入口；重新下载只在实际校验失败后作为恢复操作出现。
   SetFirmwareObjectVisible(state->firmware_update_pause_button, false);
   SetFirmwareObjectVisible(state->firmware_update_cancel_button, show_cancel);
   lv_label_set_text(state->firmware_update_cancel_button_label,
-      ready || processing ? "Cancel current update"
-      : cancelling ? "Cancelling..."
-                   : "Cancel download");
+      cancelling ? "Cancelling..." : "Cancel download");
   if (cancelling) {
     lv_obj_add_state(state->firmware_update_cancel_button, LV_STATE_DISABLED);
   } else {

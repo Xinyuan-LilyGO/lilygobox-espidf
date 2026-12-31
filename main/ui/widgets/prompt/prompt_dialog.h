@@ -28,6 +28,9 @@ struct PromptDialogState {
   void* callback_context = nullptr;
   uint32_t animation_ms = 180;
   bool slide_from_bottom = false;
+  bool dismiss_on_overlay_click = true;
+  bool dismiss_on_back = true;
+  bool close_on_cancel = true;
   bool closing = false;
 };
 
@@ -86,6 +89,9 @@ struct PromptDialogConfig {
   PromptDialogActionCallback confirm_callback = nullptr;
   void* callback_context = nullptr;
   bool slide_from_bottom = false;
+  bool dismiss_on_overlay_click = true;
+  bool dismiss_on_back = true;
+  bool close_on_cancel = true;
 };
 
 /**

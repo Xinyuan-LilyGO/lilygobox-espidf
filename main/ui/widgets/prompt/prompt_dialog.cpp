@@ -125,7 +125,9 @@ void CancelActionEventCallback(lv_event_t* event) {
   if (state->cancel_callback != nullptr) {
     state->cancel_callback(state->callback_context);
   }
-  ClosePromptDialog(state);
+  if (state->close_on_cancel) {
+    ClosePromptDialog(state);
+  }
   lv_event_stop_bubbling(event);
   lv_event_stop_processing(event);
 }
@@ -158,6 +160,10 @@ void OverlayClickedEventCallback(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED ||
       lv_event_get_target_obj(event) !=
           lv_event_get_current_target_obj(event)) {
+    return;
+  }
+  auto* state = static_cast<PromptDialogState*>(lv_event_get_user_data(event));
+  if (state == nullptr || !state->dismiss_on_overlay_click) {
     return;
   }
   CancelActionEventCallback(event);
@@ -288,16 +294,24 @@ lv_obj_t* ShowPromptDialog(lv_obj_t* parent, PromptDialogState* state,
     return nullptr;
   }
   state->overlay = overlay;
+  state->slide_from_bottom = config.slide_from_bottom;
+  state->dismiss_on_overlay_click = config.dismiss_on_overlay_click;
+  state->dismiss_on_back = config.dismiss_on_back;
+  state->close_on_cancel = config.close_on_cancel;
   state->animation_ms = config.animation_ms;
   state->cancel_callback = config.cancel_callback;
   state->confirm_callback = config.confirm_callback;
   state->callback_context = config.callback_context;
   state->slide_from_bottom = config.slide_from_bottom;
+  state->dismiss_on_overlay_click = config.dismiss_on_overlay_click;
+  state->dismiss_on_back = config.dismiss_on_back;
+  state->close_on_cancel = config.close_on_cancel;
   state->closing = false;
   lv_obj_add_event_cb(
       overlay, OverlayClickedEventCallback, LV_EVENT_CLICKED, state);
   if (!RegisterBackNavigationHandler(overlay, [state]() {
-        if (state == nullptr || state->overlay == nullptr || state->closing) {
+        if (state == nullptr || state->overlay == nullptr || state->closing ||
+            !state->dismiss_on_back) {
           return;
         }
         if (state->cancel_button != nullptr &&
@@ -584,6 +598,10 @@ lv_obj_t* UpdatePromptDialog(
         config.confirm_text_color);
   }
 
+  state->slide_from_bottom = config.slide_from_bottom;
+  state->dismiss_on_overlay_click = config.dismiss_on_overlay_click;
+  state->dismiss_on_back = config.dismiss_on_back;
+  state->close_on_cancel = config.close_on_cancel;
   state->animation_ms = config.animation_ms;
   state->cancel_callback = config.cancel_callback;
   state->confirm_callback = config.confirm_callback;
