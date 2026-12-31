@@ -731,7 +731,7 @@ void RefreshFirmwareUpdateView(SettingsViewState* state) {
     lv_obj_set_size(secondary_button, primary_width,
         kUpdateButtonHeight);
     lv_obj_set_style_radius(secondary_button,
-        kUpdateButtonHeight / 3, LV_PART_MAIN);
+        LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_align(secondary_button, LV_ALIGN_BOTTOM_MID, 0,
         -kUpdateButtonBottom);
     lv_obj_align_to(state->firmware_update_download_button,
@@ -1701,7 +1701,7 @@ bool CreateFirmwareSecondaryButton(lv_obj_t* page, int width, const char* text,
   lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_STATE_PRESSED);
   lv_obj_set_style_border_width(button, 0, LV_PART_MAIN);
-  lv_obj_set_style_radius(button, kUpdateActionButtonHeight / 2, LV_PART_MAIN);
+  lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, LV_PART_MAIN);
   lv_obj_set_style_shadow_width(button, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(button, 0, LV_PART_MAIN);
   if (!AddPressCancelOnLeave(button)) {
@@ -1753,7 +1753,7 @@ bool CreateDownloadUpdateButton(
       static_cast<lv_style_selector_t>(LV_PART_MAIN) |
           static_cast<lv_style_selector_t>(LV_STATE_DISABLED));
   lv_obj_set_style_border_width(button, 0, LV_PART_MAIN);
-  lv_obj_set_style_radius(button, kUpdateButtonHeight / 3, LV_PART_MAIN);
+  lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, LV_PART_MAIN);
   lv_obj_set_style_shadow_width(button, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(button, 0, LV_PART_MAIN);
   lv_obj_set_style_clip_corner(button, true, LV_PART_MAIN);

@@ -21,7 +21,7 @@ constexpr int kCompactHeroSize = 96;
 constexpr int kButtonMaxWidth = 520;
 constexpr int kButtonHeight = 76;
 constexpr int kCompactButtonHeight = 68;
-constexpr int kButtonRadius = 24;
+constexpr int kButtonRadius = LV_RADIUS_CIRCLE;
 constexpr int kContentMaxWidth = 620;
 
 struct FirstBootWelcomeState {

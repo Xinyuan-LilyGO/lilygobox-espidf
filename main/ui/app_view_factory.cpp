@@ -21,7 +21,7 @@ namespace lilygo_box::ui {
 namespace {
 
 constexpr int kViewRadius = 0;
-constexpr int kButtonRadius = 12;
+constexpr int kButtonRadius = LV_RADIUS_CIRCLE;
 constexpr int kViewPadding = 22;
 constexpr int kViewTopPadding = 70;
 constexpr int kBackButtonWidth = 190;

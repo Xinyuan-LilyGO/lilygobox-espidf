@@ -21,6 +21,7 @@ struct CurrentDeviceChipInfo {
   int cores = 0;
   uint32_t flash_total_bytes = 0;
   size_t running_image_bytes = 0;
+  uint32_t running_partition_bytes = 0;
   bool running_image_size_valid = false;
   const char* flash_features = "unknown";
 };

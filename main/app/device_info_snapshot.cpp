@@ -93,11 +93,12 @@ void FormatMacAddress(char* buffer, size_t size) {
 }
 
 /**
- * @brief 读取当前运行固件镜像大小
+ * @brief 读取当前运行固件镜像大小及所在 OTA 分区容量
  * @param image_size 镜像大小输出地址
- * @return 读取成功返回 true，否则返回 false
+ * @param partition_size 当前运行 OTA 分区大小输出地址
+ * @return 读取镜像大小成功返回 true，否则返回 false
  */
-bool ReadRunningImageSize(size_t* image_size) {
+bool ReadRunningImageSize(size_t* image_size, uint32_t* partition_size) {
   if (image_size == nullptr) {
     LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
         "ReadRunningImageSize received empty output pointer\n");
@@ -109,6 +110,10 @@ bool ReadRunningImageSize(size_t* image_size) {
     LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
         "Get running partition failed\n");
     return false;
+  }
+
+  if (partition_size != nullptr) {
+    *partition_size = running_partition->size;
   }
 
   esp_partition_pos_t partition = {};
@@ -171,8 +176,8 @@ bool ReadCurrentDeviceInfoSnapshot(
         "Read flash size failed, result=%d\n",
         static_cast<int>(flash_size_result));
   }
-  info->chip.running_image_size_valid =
-      ReadRunningImageSize(&info->chip.running_image_bytes);
+  info->chip.running_image_size_valid = ReadRunningImageSize(
+      &info->chip.running_image_bytes, &info->chip.running_partition_bytes);
 
   info->memory.free_heap_bytes = esp_get_free_heap_size();
   info->memory.internal_free_bytes =

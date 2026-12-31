@@ -3652,7 +3652,7 @@ lv_obj_t* CreateTestActionButton(lv_obj_t* parent, const char* text,
   const bool compact = state != nullptr && state->compact;
   lv_obj_set_size(button, CitButtonWidth(compact), CitButtonHeight(compact));
   lv_obj_align(button, align, x, 0);
-  lv_obj_set_style_radius(button, compact ? 8 : 10, LV_PART_MAIN);
+  lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, LV_PART_MAIN);
   lv_obj_set_style_bg_color(button, lv_color_hex(color), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_shadow_width(button, 0, LV_PART_MAIN);
@@ -3693,7 +3693,7 @@ lv_obj_t* CreateCenterButton(lv_obj_t* parent, const char* text,
   lv_obj_set_size(
       button, CitStartButtonWidth(compact), CitStartButtonHeight(compact));
   lv_obj_center(button);
-  lv_obj_set_style_radius(button, compact ? 10 : 12, LV_PART_MAIN);
+  lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, LV_PART_MAIN);
   lv_obj_set_style_bg_color(
       button, lv_color_hex(theme::FixedColors().action), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);

@@ -151,13 +151,14 @@ void FormatStorageUsage(
     return;
   }
 
-  if (info.chip.flash_total_bytes == 0) {
+  if (info.chip.running_partition_bytes == 0) {
     std::snprintf(buffer, size, "unknown / unknown");
     return;
   }
 
   char total_text[24] = {};
-  FormatByteSize(info.chip.flash_total_bytes, total_text, sizeof(total_text));
+  FormatByteSize(
+      info.chip.running_partition_bytes, total_text, sizeof(total_text));
 
   if (!info.chip.running_image_size_valid) {
     std::snprintf(buffer, size, "unknown / %s", total_text);
@@ -717,7 +718,7 @@ bool CreateFactoryResetContent(
   confirm_config.y = height - kFactoryResetButtonSide - button_height;
   confirm_config.width = width - 2 * kFactoryResetButtonSide;
   confirm_config.height = button_height;
-  confirm_config.radius = button_height / 3;
+  confirm_config.radius = LV_RADIUS_CIRCLE;
   confirm_config.background_color = theme::FixedColors().error;
   confirm_config.disabled_background_color =
       SettingsThemeColors().disabled_container;
@@ -967,7 +968,7 @@ bool CreateMyDeviceSnapshotArea(lv_obj_t* parent, int width,
   lv_obj_set_style_bg_opa(update_button, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_bg_opa(update_button, LV_OPA_COVER, LV_STATE_PRESSED);
   lv_obj_set_style_border_width(update_button, 0, LV_PART_MAIN);
-  lv_obj_set_style_radius(update_button, kDetailUpdateHeight / 3, LV_PART_MAIN);
+  lv_obj_set_style_radius(update_button, LV_RADIUS_CIRCLE, LV_PART_MAIN);
   lv_obj_set_style_shadow_width(update_button, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(update_button, 0, LV_PART_MAIN);
   if (!AddPressCancelOnLeave(update_button)) {
