@@ -19,9 +19,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "hal/device/common/gnss_utils.h"
-#include "hal/ppa/ppa_srm_helper.h"
+#include "hal/device/common/aw86224_haptic_controller.h"
 #include "hal/device/common/axp517_charge_filter.h"
+#include "hal/device/common/gnss_utils.h"
+#include "hal/device/common/hosted_wifi_controller.h"
+#include "hal/ppa/ppa_srm_helper.h"
 #include "hal/providers/providers.h"
 #include "hal/usb/usb_storage_manager.h"
 #include "device/t_display_p4_air/driver.h"
@@ -963,15 +965,12 @@ class TDisplayP4AirDevice final : public ScreenProvider,
   void UpdateProgress(uint32_t elapsed_ms) override;
 
   /**
-   * @brief 振动播放任务入口
-   * @param context 设备对象指针
+   * @brief 构建板级 AW86224 触觉控制器回调
+   * @param self 设备对象指针
+   * @return 触觉控制器回调集合
    */
-  static void HapticPlaybackTaskEntry(void* context);
-
-  /**
-   * @brief 执行后台振动播放
-   */
-  void RunHapticPlaybackTask();
+  static Aw86224HapticController::Callbacks CreateHapticCallbacks(
+      TDisplayP4AirDevice* self);
 
   /**
    * @brief 麦克风采样读取任务入口
@@ -1075,123 +1074,12 @@ class TDisplayP4AirDevice final : public ScreenProvider,
   bool RenderCameraFrame(uint8_t* buffer, uint32_t width, uint32_t height);
 
   /**
-   * @brief hosted WiFi 初始化任务入口
-   * @param context 设备对象指针
+   * @brief 构建板级 hosted WiFi 控制器配置
+   * @param self 设备对象指针
+   * @return hosted WiFi 控制器配置
    */
-  static void WifiInitTaskEntry(void* context);
-
-  /**
-   * @brief 处理 ESP-Hosted 对 WiFi 协处理器 EN 引脚的复位请求
-   * @param context 设备对象指针
-   * @param level true 拉高 EN，false 拉低 EN
-   * @return 引脚切换成功返回 ESP_OK，否则返回错误码
-   */
-  static esp_err_t WifiCoprocessorResetCallback(void* context, bool level);
-
-  /**
-   * @brief hosted WiFi 扫描任务入口
-   * @param context 设备对象指针
-   */
-  static void WifiScanTaskEntry(void* context);
-
-  /**
-   * @brief hosted WiFi 连接任务入口
-   * @param context 设备对象指针
-   */
-  static void WifiConnectTaskEntry(void* context);
-
-  /**
-   * @brief 执行 hosted WiFi 异步初始化
-   */
-  void RunWifiInitTask();
-
-  /**
-   * @brief 执行官方示例同款的阻塞 WLAN 扫描流程
-   */
-  void RunWifiScanTask();
-
-  /**
-   * @brief 执行 hosted WiFi 异步连接流程
-   */
-  void RunWifiConnectTask();
-
-  /**
-   * @brief 等待 ESP32-C5 桥接芯片完成上电复位
-   * @return 就绪返回 true，否则返回 false
-   */
-  bool WaitForWifiHardwareReady();
-
-  /**
-   * @brief 初始化 hosted WiFi 驱动和默认 STA netif
-   * @return 初始化成功返回 ESP_OK，否则返回错误码
-   */
-  int InitializeWifiStack();
-
-  /**
-   * @brief 将 hosted WiFi 驱动切换到已启动的 STA 模式
-   * @return 成功返回 ESP_OK，否则返回 ESP-IDF 错误码
-   */
-  int PrepareWifiStation();
-
-  /**
-   * @brief 将 ESP-IDF 扫描结果整理后写入 wifi_ 缓存
-   */
-  void CopyWifiScanResultsFromDriver();
-
-  /**
-   * @brief 连接工厂测试 WiFi 并启动网络时间同步
-   * @return 启动成功返回 ESP_OK，否则返回错误码
-   */
-  int StartWifiTimeTestInternal();
-
-  /**
-   * @brief 启动 SNTP 时间同步
-   * @return 启动成功返回 ESP_OK，否则返回错误码
-   */
-  int StartWifiSntp();
-
-  /**
-   * @brief 停止当前一次 SNTP 入网检测并保留同步结果
-   */
-  void StopWifiInternetCheck();
-
-  /**
-   * @brief 启动 SNTP 三次检测调度定时器
-   * @return 启动成功返回 ESP_OK，否则返回 ESP-IDF 错误码
-   */
-  int StartWifiSntpAttemptTimer();
-
-  /**
-   * @brief 触发下一次 SNTP 检测或在第三次检测结束后停止客户端
-   * @param argument 设备对象指针
-   */
-  static void WifiSntpAttemptTimerCallback(void* argument);
-
-  /**
-   * @brief 记录 hosted WiFi 初始化或连接失败状态
-   * @param error 错误码
-   */
-  void SetWifiFailure(int error);
-
-  /**
-   * @brief 处理 hosted WiFi STA 连接事件
-   * @param arg 设备对象指针
-   * @param event_base 事件类型
-   * @param event_id 事件 ID
-   * @param event_data 事件数据
-   */
-  static void WifiEventHandler(
-      void* arg, const char* event_base, int32_t event_id, void* event_data);
-
-  /**
-   * @brief 处理 hosted WiFi DHCP 获取 IP 事件
-   * @param arg 设备对象指针
-   * @param event_base 事件类型
-   * @param event_id 事件 ID
-   * @param event_data 事件数据
-   */
-  static void WifiGotIpEventHandler(
-      void* arg, const char* event_base, int32_t event_id, void* event_data);
+  static HostedWifiController::Config CreateWifiConfig(
+      TDisplayP4AirDevice* self);
 
   struct SpeakerState {
     enum class PlaybackKind {
@@ -1247,31 +1135,6 @@ class TDisplayP4AirDevice final : public ScreenProvider,
     std::atomic<int> volume_percent{100};
     // 当前 MP3 文件绝对路径
     char audio_file_path[512] = {};
-  };
-
-  struct HapticState {
-    // 振动任务是否正在运行
-    std::atomic<bool> running{false};
-    // RAM 波形 sequence 编号
-    std::atomic<uint8_t> waveform_sequence_number{1};
-    // 播放循环次数
-    std::atomic<uint8_t> loop_count{1};
-    // 振动增益
-    std::atomic<uint8_t> gain{255};
-    // 是否启用自动制动
-    std::atomic<bool> auto_brake{true};
-    // 是否已经配置过 RAM 播放参数
-    bool ram_playback_configured = false;
-    // 已配置的 RAM 波形 sequence 编号
-    uint8_t configured_sequence_number = 0;
-    // 已配置的播放循环次数
-    uint8_t configured_loop_count = 0;
-    // 已配置的振动增益
-    uint8_t configured_gain = 0;
-    // 已配置的自动制动状态
-    bool configured_auto_brake = false;
-    // 最近一次快速预览启动时间，单位 ms
-    std::atomic<uint32_t> last_preview_ms{0};
   };
 
   struct MicrophoneState {
@@ -1351,108 +1214,6 @@ class TDisplayP4AirDevice final : public ScreenProvider,
     CameraPreviewFrameInfo raw_capture_info{};
     // PPA SRM helper
     PpaSrmHelper ppa;
-  };
-
-  struct WifiState {
-    // 仅保护 SSID 和关联版本号的短时内存操作，不在锁内调用驱动。
-    portMUX_TYPE link_cache_lock = portMUX_INITIALIZER_UNLOCKED;
-    // 由关联事件写入的当前热点名称。
-    char connected_ssid[kWifiSsidMaxLength + 1] = {};
-    // 每次关联热点递增，防止慢查询覆盖重连后的信号。
-    uint32_t link_generation = 0;
-    // esp_hosted 桥接组件是否已经初始化完成
-    std::atomic<bool> hosted_bridge_initialized{false};
-    // hosted WiFi 初始化任务是否正在运行
-    std::atomic<bool> init_task_running{false};
-    // hosted WiFi 驱动是否已经初始化完成
-    std::atomic<bool> driver_initialized{false};
-    // hosted WiFi 驱动是否已经启动
-    std::atomic<bool> running{false};
-    // hosted WiFi STA 是否已经关联到热点
-    std::atomic<bool> connected{false};
-    // hosted WiFi 是否已经获取 DHCP 地址
-    std::atomic<bool> got_ip{false};
-    // hosted WiFi 启动或连接是否失败
-    std::atomic<bool> start_failed{false};
-    // WiFi 连接重试次数
-    std::atomic<int> retry_count{0};
-    // WiFi 最近一次错误码
-    std::atomic<int> last_error{0};
-    // WiFi 最近一次断开原因
-    std::atomic<int> disconnect_reason{0};
-    // WiFi RSSI 信号强度
-    std::atomic<int> rssi{0};
-    // WiFi 连接信道
-    std::atomic<int> channel{0};
-    // WiFi STA MAC 地址打包值
-    std::atomic<uint64_t> mac_address{0};
-    // WiFi DHCP IP 地址
-    std::atomic<uint32_t> ip_address{0};
-    // WiFi DHCP 子网掩码
-    std::atomic<uint32_t> netmask{0};
-    // WiFi DHCP 网关
-    std::atomic<uint32_t> gateway{0};
-    // 每次取得 DHCP 地址后递增的连接版本号
-    std::atomic<uint32_t> connection_generation{0};
-    // ESP-IDF WiFi netif 指针
-    void* netif = nullptr;
-    // 是否正在执行异步 WiFi 扫描。
-    std::atomic<bool> scan_running{false};
-    // 扫描启动任务或非阻塞扫描完成事件是否还未结束。
-    std::atomic<bool> scan_task_running{false};
-    // 最近一次 WiFi 扫描是否失败。
-    std::atomic<bool> scan_failed{false};
-    // 扫描结果版本号，结果刷新后递增。
-    std::atomic<uint32_t> scan_generation{0};
-    // 当前缓存的有效热点数量。
-    std::atomic<size_t> scan_network_count{0};
-    // 供 UI 轮询读取的热点扫描缓存。
-    WifiNetworkInfo scan_networks[kMaxWifiScanNetworkCount] = {};
-    // 保护扫描结果数组，避免事件任务写入时 UI 同时读取。
-    SemaphoreHandle_t scan_results_mutex = nullptr;
-    // 用户是否已经请求关闭 WiFi。
-    std::atomic<bool> stop_requested{false};
-    // WiFi 初始化完成后是否需要立即启动一次扫描。
-    std::atomic<bool> scan_requested{false};
-    // WiFi 连接任务是否正在后台执行。
-    std::atomic<bool> connect_task_running{false};
-    // WiFi 连接任务是否已经请求取消。
-    std::atomic<bool> connect_cancel_requested{false};
-    // 后台连接任务使用的 SSID 副本。
-    char connect_ssid[kWifiSsidMaxLength + 1] = {};
-    // 后台连接任务使用的密码副本。
-    char connect_password[kWifiPasswordMaxLength + 1] = {};
-  };
-
-  struct WifiTimeTestState {
-    // WiFi 获取时间测试是否已经请求
-    std::atomic<bool> requested{false};
-    // WiFi 获取时间测试是否正在运行
-    std::atomic<bool> active{false};
-    // SNTP 时间同步是否已经启动
-    std::atomic<bool> sync_started{false};
-    // SNTP 是否已经获取到有效时间
-    std::atomic<bool> synced{false};
-    // SNTP 最新一次从网络同步到的 UTC Unix 时间戳
-    std::atomic<int64_t> sntp_unix_time{0};
-    // SNTP 最新一次同步完成时的单调时间，单位为毫秒
-    std::atomic<int64_t> sntp_sync_monotonic_ms{0};
-    // 当前一轮入网检测已经启动的 SNTP 尝试次数
-    std::atomic<int> sntp_attempt_count{0};
-    // 每 10 秒触发下一次尝试，并在 30 秒时结束检测
-    esp_timer_handle_t sntp_attempt_timer = nullptr;
-    // 进入测试前驱动是否已启动
-    bool previous_running = false;
-    // 进入测试前 STA 是否已连接
-    bool previous_connected = false;
-    // 进入测试前工作模式是否有效
-    bool previous_mode_valid = false;
-    // 进入测试前 STA 配置是否有效
-    bool previous_sta_config_valid = false;
-    // 进入测试前工作模式
-    wifi_mode_t previous_mode = WIFI_MODE_NULL;
-    // 进入测试前 STA 配置
-    wifi_config_t previous_sta_config = {};
   };
 
   struct RadioState {
@@ -1594,17 +1355,15 @@ class TDisplayP4AirDevice final : public ScreenProvider,
   int rm69a10_brightness_percent_ = 0;
   // 扬声器播放状态，供 UI 和后台播放任务共享
   SpeakerState speaker_;
-  // 振动播放状态，供 UI 和后台播放任务共享
-  HapticState haptic_;
+  // 公共 AW86224 触觉反馈控制器
+  Aw86224HapticController haptic_controller_;
   // 麦克风采样状态，供 UI 和后台采样任务共享
   MicrophoneState microphone_;
   std::atomic<bool> audio_stream_active_{false};
   // 摄像头预览状态，供 UI 和后台预览任务共享
   CameraPreviewState camera_preview_;
-  // WiFi 运行状态，供事件回调和 UI 查询共享
-  WifiState wifi_;
-  // WiFi 获取时间测试状态，保存测试流程和进入前配置
-  WifiTimeTestState wifi_time_test_;
+  // 公共 ESP-Hosted WiFi 协处理器控制器
+  HostedWifiController wifi_controller_;
   // Radio 会话状态，单芯片只允许一个活动配置。
   RadioState radio_;
   // OTG 角色与反向供电硬件状态。

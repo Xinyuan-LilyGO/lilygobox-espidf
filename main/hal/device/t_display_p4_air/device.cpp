@@ -13,8 +13,9 @@ namespace lilygo_box::hal {
 
 TDisplayP4AirDevice::TDisplayP4AirDevice()
     : driver_(TDisplayP4AirBoardDriver::GetInstance()),
-      tool_(std::make_unique<cpp_bus_driver::PlatformHal>()) {
-  wifi_.scan_results_mutex = xSemaphoreCreateMutex();
+      tool_(std::make_unique<cpp_bus_driver::PlatformHal>()),
+      haptic_controller_(CreateHapticCallbacks(this)),
+      wifi_controller_(CreateWifiConfig(this)) {
   radio_.mutex = xSemaphoreCreateMutex();
   otg_.mutex = xSemaphoreCreateMutex();
   nrf9151_mutex_ = xSemaphoreCreateMutex();
@@ -25,12 +26,17 @@ TDisplayP4AirDevice::TDisplayP4AirDevice()
 }
 
 bool TDisplayP4AirDevice::InitDevice() {
-  if (wifi_.scan_results_mutex == nullptr || radio_.mutex == nullptr ||
-      otg_.mutex == nullptr || nrf9151_mutex_ == nullptr ||
-      imu_.mutex == nullptr || nfc_.mutex == nullptr ||
-      infrared_.mutex == nullptr || cellular_.status_mutex == nullptr) {
+  if (radio_.mutex == nullptr || otg_.mutex == nullptr ||
+      nrf9151_mutex_ == nullptr || imu_.mutex == nullptr ||
+      nfc_.mutex == nullptr || infrared_.mutex == nullptr ||
+      cellular_.status_mutex == nullptr) {
     LogMessage(LogLevel::kError, __FILE__, __LINE__,
         "Create T-Display-P4-Air synchronization resources failed\n");
+    return false;
+  }
+  if (!wifi_controller_.Initialize()) {
+    LogMessage(LogLevel::kError, __FILE__, __LINE__,
+        "Initialize T-Display-P4-Air WiFi controller failed\n");
     return false;
   }
 

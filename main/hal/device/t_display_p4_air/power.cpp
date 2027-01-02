@@ -703,11 +703,10 @@ bool TDisplayP4AirDevice::WaitForPowerOffTasks() {
   for (int elapsed_ms = 0; elapsed_ms < kPowerOffTaskTimeoutMs;
       elapsed_ms += kPowerOffTaskPollMs) {
     const bool tasks_running =
-        speaker_.running.load() || haptic_.running.load() ||
+        speaker_.running.load() || haptic_controller_.IsRunning() ||
         microphone_.running.load() || camera_preview_.task_active.load() ||
         nfc_.task_active.load() || cellular_.task_active.load() ||
-        wifi_.init_task_running.load() || wifi_.scan_task_running.load() ||
-        wifi_.connect_task_running.load();
+        wifi_controller_.IsBusy();
     if (!tasks_running) {
       return true;
     }

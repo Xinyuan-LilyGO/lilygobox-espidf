@@ -9,15 +9,20 @@ namespace lilygo_box::hal {
 
 TGlassesP4Device::TGlassesP4Device()
     : driver_(TGlassesP4BoardDriver::GetInstance()),
-      tool_(std::make_unique<cpp_bus_driver::PlatformHal>()) {
-  wifi_.scan_results_mutex = xSemaphoreCreateMutex();
+      tool_(std::make_unique<cpp_bus_driver::PlatformHal>()),
+      haptic_controller_(CreateHapticCallbacks(this)),
+      wifi_controller_(CreateWifiConfig(this)) {
   radio_.mutex = xSemaphoreCreateMutex();
   imu_.mutex = xSemaphoreCreateMutex();
 }
 
 bool TGlassesP4Device::InitDevice() {
-  if (wifi_.scan_results_mutex == nullptr || radio_.mutex == nullptr ||
-      imu_.mutex == nullptr) {
+  if (radio_.mutex == nullptr || imu_.mutex == nullptr) {
+    return false;
+  }
+  if (!wifi_controller_.Initialize()) {
+    LogMessage(LogLevel::kError, __FILE__, __LINE__,
+               "Initialize T-Glasses-P4 WiFi controller failed\n");
     return false;
   }
   // 使用异步并行初始化缩短开机时间，屏幕与 AW93307 在使用前各自等待就绪。

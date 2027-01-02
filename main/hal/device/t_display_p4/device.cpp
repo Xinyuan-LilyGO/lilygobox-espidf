@@ -19,8 +19,9 @@ namespace device = lilygo_device_driver::t_display_p4::device;
 
 TDisplayP4Device::TDisplayP4Device()
     : driver_(lilygo_device_driver::TDisplayP4Driver::GetInstance()),
-      tool_(std::make_unique<cpp_bus_driver::PlatformHal>()) {
-  wifi_.scan_results_mutex = xSemaphoreCreateMutex();
+      tool_(std::make_unique<cpp_bus_driver::PlatformHal>()),
+      haptic_controller_(CreateHapticCallbacks(this)),
+      wifi_controller_(CreateWifiConfig(this)) {
   radio_.mutex = xSemaphoreCreateMutex();
 #if defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2)
   otg_mutex_ = xSemaphoreCreateMutex();
@@ -31,7 +32,7 @@ TDisplayP4Device::TDisplayP4Device()
 }
 
 bool TDisplayP4Device::InitDevice() {
-  if (wifi_.scan_results_mutex == nullptr || radio_.mutex == nullptr
+  if (radio_.mutex == nullptr
 #if defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2)
       || otg_mutex_ == nullptr
 #endif
@@ -41,8 +42,9 @@ bool TDisplayP4Device::InitDevice() {
         "Create T-Display-P4 synchronization resources failed\n");
     return false;
   }
-  // 设备实例与应用同寿命，回收入口在启动阶段注册，不增加后台轮询。
-  if (!memory::RegisterReclaimer(ReclaimIdleWifiTasks, this)) {
+  if (!wifi_controller_.Initialize()) {
+    LogMessage(LogLevel::kError, __FILE__, __LINE__,
+        "Initialize T-Display-P4 WiFi controller failed\n");
     return false;
   }
   const bool result =
@@ -285,7 +287,7 @@ bool TDisplayP4Device::WaitForPowerOffTasks() {
   for (int elapsed_ms = 0; elapsed_ms < kPowerOffTaskTimeoutMs;
       elapsed_ms += kPowerOffTaskPollMs) {
     const bool tasks_running =
-        speaker_.running.load() || haptic_.running.load() ||
+        speaker_.running.load() || haptic_controller_.IsRunning() ||
         microphone_.running.load() || camera_preview_.task_active.load() ||
 #if !defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2)
         ethernet_.init_task_running.load() ||
@@ -293,9 +295,7 @@ bool TDisplayP4Device::WaitForPowerOffTasks() {
         usb_ethernet_manager_.IsActive() ||
 #endif
         nfc_.task_active.load() || keyboard_expansion_.task_running.load() ||
-        wifi_.init_task_running.load() || wifi_.scan_task_running.load() ||
-        wifi_.connect_task_running.load() ||
-        wifi_time_test_.rtc_sync_task_running.load();
+        wifi_controller_.IsBusy();
     if (!tasks_running) {
       return true;
     }

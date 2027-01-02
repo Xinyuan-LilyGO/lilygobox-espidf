@@ -296,10 +296,9 @@ bool TGlassesP4Device::WaitForPowerOffTasks() {
   for (int elapsed = 0; elapsed < kPowerOffTaskTimeoutMs;
        elapsed += kPowerOffTaskPollMs) {
     if (!speaker_.running.load() && !speaker_.tone_overlay_running.load() &&
-        !audio_tone_active_.load() && !haptic_.running.load() &&
+        !audio_tone_active_.load() && !haptic_controller_.IsRunning() &&
         !microphone_.running.load() && !camera_preview_.task_active.load() &&
-        !wifi_.init_task_running.load() && !wifi_.scan_task_running.load() &&
-        !wifi_.connect_task_running.load()) {
+        !wifi_controller_.IsBusy()) {
       return true;
     }
     vTaskDelay(pdMS_TO_TICKS(kPowerOffTaskPollMs));

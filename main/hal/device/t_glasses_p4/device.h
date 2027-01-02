@@ -17,6 +17,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "hal/device/common/aw86224_haptic_controller.h"
+#include "hal/device/common/hosted_wifi_controller.h"
 #include "hal/ppa/ppa_srm_helper.h"
 #include "hal/providers/providers.h"
 #include "hal/providers/relative_encoder.h"
@@ -304,9 +306,8 @@ class TGlassesP4Device final : public ScreenProvider,
 
   void UpdateProgress(uint32_t elapsed_ms) override;
 
-  static void HapticPlaybackTaskEntry(void* context);
-
-  void RunHapticPlaybackTask();
+  static Aw86224HapticController::Callbacks CreateHapticCallbacks(
+      TGlassesP4Device* self);
 
   static void MicrophoneCaptureTaskEntry(void* context);
 
@@ -327,45 +328,7 @@ class TGlassesP4Device final : public ScreenProvider,
 
   bool RenderCameraFrame(uint8_t* buffer, uint32_t width, uint32_t height);
 
-  static void WifiInitTaskEntry(void* context);
-
-  static esp_err_t WifiCoprocessorResetCallback(void* context, bool level);
-
-  static void WifiScanTaskEntry(void* context);
-
-  static void WifiConnectTaskEntry(void* context);
-
-  void RunWifiInitTask();
-
-  void RunWifiScanTask();
-
-  void RunWifiConnectTask();
-
-  bool WaitForWifiHardwareReady();
-
-  int InitializeWifiStack();
-
-  int PrepareWifiStation();
-
-  void CopyWifiScanResultsFromDriver();
-
-  int StartWifiTimeTestInternal();
-
-  int StartWifiSntp();
-
-  void StopWifiInternetCheck();
-
-  int StartWifiSntpAttemptTimer();
-
-  static void WifiSntpAttemptTimerCallback(void* argument);
-
-  void SetWifiFailure(int error);
-
-  static void WifiEventHandler(void* arg, const char* event_base,
-                               int32_t event_id, void* event_data);
-
-  static void WifiGotIpEventHandler(void* arg, const char* event_base,
-                                    int32_t event_id, void* event_data);
+  static HostedWifiController::Config CreateWifiConfig(TGlassesP4Device* self);
 
   struct SpeakerState {
     enum class PlaybackKind {
@@ -399,20 +362,6 @@ class TGlassesP4Device final : public ScreenProvider,
     std::atomic<uint32_t> sample_rate_hz{44100};
     std::atomic<int> volume_percent{100};
     char audio_file_path[512] = {};
-  };
-
-  struct HapticState {
-    std::atomic<bool> running{false};
-    std::atomic<uint8_t> waveform_sequence_number{1};
-    std::atomic<uint8_t> loop_count{1};
-    std::atomic<uint8_t> gain{255};
-    std::atomic<bool> auto_brake{true};
-    bool ram_playback_configured = false;
-    uint8_t configured_sequence_number = 0;
-    uint8_t configured_loop_count = 0;
-    uint8_t configured_gain = 0;
-    bool configured_auto_brake = false;
-    std::atomic<uint32_t> last_preview_ms{0};
   };
 
   struct MicrophoneState {
@@ -459,60 +408,6 @@ class TGlassesP4Device final : public ScreenProvider,
     PpaSrmHelper ppa;
   };
 
-  struct WifiState {
-    portMUX_TYPE link_cache_lock = portMUX_INITIALIZER_UNLOCKED;
-    char connected_ssid[kWifiSsidMaxLength + 1] = {};
-    uint32_t link_generation = 0;
-    std::atomic<bool> hosted_bridge_initialized{false};
-    std::atomic<bool> init_task_running{false};
-    std::atomic<bool> driver_initialized{false};
-    std::atomic<bool> running{false};
-    std::atomic<bool> connected{false};
-    std::atomic<bool> got_ip{false};
-    std::atomic<bool> start_failed{false};
-    std::atomic<int> retry_count{0};
-    std::atomic<int> last_error{0};
-    std::atomic<int> disconnect_reason{0};
-    std::atomic<int> rssi{0};
-    std::atomic<int> channel{0};
-    std::atomic<uint64_t> mac_address{0};
-    std::atomic<uint32_t> ip_address{0};
-    std::atomic<uint32_t> netmask{0};
-    std::atomic<uint32_t> gateway{0};
-    std::atomic<uint32_t> connection_generation{0};
-    void* netif = nullptr;
-    std::atomic<bool> scan_running{false};
-    std::atomic<bool> scan_task_running{false};
-    std::atomic<bool> scan_failed{false};
-    std::atomic<uint32_t> scan_generation{0};
-    std::atomic<size_t> scan_network_count{0};
-    WifiNetworkInfo scan_networks[kMaxWifiScanNetworkCount] = {};
-    SemaphoreHandle_t scan_results_mutex = nullptr;
-    std::atomic<bool> stop_requested{false};
-    std::atomic<bool> scan_requested{false};
-    std::atomic<bool> connect_task_running{false};
-    std::atomic<bool> connect_cancel_requested{false};
-    char connect_ssid[kWifiSsidMaxLength + 1] = {};
-    char connect_password[kWifiPasswordMaxLength + 1] = {};
-  };
-
-  struct WifiTimeTestState {
-    std::atomic<bool> requested{false};
-    std::atomic<bool> active{false};
-    std::atomic<bool> sync_started{false};
-    std::atomic<bool> synced{false};
-    std::atomic<int64_t> sntp_unix_time{0};
-    std::atomic<int64_t> sntp_sync_monotonic_ms{0};
-    std::atomic<int> sntp_attempt_count{0};
-    esp_timer_handle_t sntp_attempt_timer = nullptr;
-    bool previous_running = false;
-    bool previous_connected = false;
-    bool previous_mode_valid = false;
-    bool previous_sta_config_valid = false;
-    wifi_mode_t previous_mode = WIFI_MODE_NULL;
-    wifi_config_t previous_sta_config = {};
-  };
-
   struct RadioState {
     SemaphoreHandle_t mutex = nullptr;
     uint32_t active_client_token = 0;
@@ -557,11 +452,10 @@ class TGlassesP4Device final : public ScreenProvider,
       lilygo_device_driver::t_glasses_p4::device::bq27220::kBatteryCapacityMah};
   bool volume_buttons_initialized_ = false;
   SpeakerState speaker_;
-  HapticState haptic_;
+  Aw86224HapticController haptic_controller_;
   MicrophoneState microphone_;
   CameraPreviewState camera_preview_;
-  WifiState wifi_;
-  WifiTimeTestState wifi_time_test_;
+  HostedWifiController wifi_controller_;
   RadioState radio_;
   ImuState imu_;
   std::atomic<bool> imu_enabled_{false};
