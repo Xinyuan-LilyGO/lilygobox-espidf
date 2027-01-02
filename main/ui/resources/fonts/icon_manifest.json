@@ -32,6 +32,7 @@
       "icon_set": "all_used",
       "exclude_icons": [
         "BatteryAndroid0",
+        "Cast",
         "Keyboard",
         "Devices"
       ]
@@ -146,6 +147,7 @@
     "Bolt": {"cpp_name": "kBolt", "codepoint": 59915},
     "Bluetooth": {"cpp_name": "kBluetooth", "codepoint": 57767},
     "Camera": {"cpp_name": "kCamera", "codepoint": 58287},
+    "Cast": {"cpp_name": "kCast", "codepoint": 58119},
     "Cancel": {"cpp_name": "kCancel", "codepoint": 59528},
     "CellTower": {"cpp_name": "kCellTower", "codepoint": 60346},
     "Chat": {"cpp_name": "kChat", "codepoint": 57545},

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 832 832">
+  <defs>
+    <clipPath id="back-screen">
+      <rect x="84" y="164" width="548" height="358" rx="46"/>
+    </clipPath>
+    <clipPath id="front-screen">
+      <rect x="450" y="402" width="296" height="260" rx="38"/>
+    </clipPath>
+    <mask id="back-cutout">
+      <rect x="0" y="0" width="832" height="832" fill="white"/>
+      <rect x="392" y="344" width="412" height="376" rx="86" fill="black"/>
+    </mask>
+  </defs>
+  <g mask="url(#back-cutout)">
+    <rect x="48" y="128" width="620" height="430" rx="76" fill="#FCFBFA"/>
+    <g clip-path="url(#back-screen)">
+      <rect x="84" y="164" width="548" height="358" fill="#8C6A64"/>
+      <polygon points="179,522 537,164 632,164 632,522" fill="#7A5A54"/>
+    </g>
+    <circle cx="144" cy="224" r="24" fill="#F0D7C8"/>
+    <rect x="190" y="208" width="144" height="32" rx="16" fill="#F0D7C8"/>
+  </g>
+  <rect x="416" y="368" width="364" height="328" rx="66" fill="#F0D7C8"/>
+  <g clip-path="url(#front-screen)">
+    <rect x="450" y="402" width="296" height="260" fill="#7E5E58"/>
+    <polygon points="468,662 728,402 746,402 746,662" fill="#624641"/>
+  </g>
+  <circle cx="504" cy="456" r="20" fill="#FCFBFA"/>
+  <rect x="542" y="441" width="128" height="30" rx="15" fill="#FCFBFA"/>
+</svg>

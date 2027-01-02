@@ -17,6 +17,7 @@
 #include "app/ble_provisioning.h"
 #include "app/firmware_update_manager.h"
 #include "app/network_monitor.h"
+#include "app/screen_cast_manager.h"
 #include "app/storage/battery_storage.h"
 #include "app/storage/display_storage.h"
 #include "app/storage/first_boot_storage.h"
@@ -757,6 +758,8 @@ bool Application::Init() {
           },
   });
   app::VoiceBridge::Instance().Initialize(
+      &audio_session_, device_provider_context_.audio);
+  app::ScreenCastManager::Instance().Initialize(
       &audio_session_, device_provider_context_.audio);
   if (!app::FirmwareUpdateManager::Instance().Initialize(
           device_provider_context_.wifi, *this)) {
@@ -2253,6 +2256,13 @@ void Application::RunScreenLockTask() {
     sleep_double_tap_recognizer.Reset();
     discard_transition_touch_until_release = false;
     if (ReadScreenTouchWhileAwake(&point)) {
+      ApplyScreenActivity(&last_touch_ms, &lock_screen_last_interaction_ms);
+      vTaskDelay(pdMS_TO_TICKS(kScreenLockPollMs));
+      continue;
+    }
+
+    // 投屏正在接收画面期间保持常亮，不触发自动变暗/自动锁屏；待机页与手动电源键不受影响。
+    if (app::ScreenCastManager::Instance().GetStatus().streaming) {
       ApplyScreenActivity(&last_touch_ms, &lock_screen_last_interaction_ms);
       vTaskDelay(pdMS_TO_TICKS(kScreenLockPollMs));
       continue;

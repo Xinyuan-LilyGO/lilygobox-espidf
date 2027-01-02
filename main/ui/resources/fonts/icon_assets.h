@@ -14,6 +14,7 @@ inline constexpr char kBatteryAndroidFull[] = "\xEF\x8C\x84";
 inline constexpr char kBolt[] = "\xEE\xA8\x8B";
 inline constexpr char kBluetooth[] = "\xEE\x86\xA7";
 inline constexpr char kCamera[] = "\xEE\x8E\xAF";
+inline constexpr char kCast[] = "\xEE\x8C\x87";
 inline constexpr char kCancel[] = "\xEE\xA2\x88";
 inline constexpr char kCellTower[] = "\xEE\xAE\xBA";
 inline constexpr char kChat[] = "\xEE\x83\x89";

@@ -18,6 +18,7 @@
 #include "app/device_control.h"
 #include "app/device_identity.h"
 #include "app/firmware_update_manager.h"
+#include "app/screen_cast_manager.h"
 #include "app/storage/connection_storage.h"
 #include "app/storage/display_storage.h"
 #include "app/voice_bridge.h"
@@ -409,6 +410,12 @@ void AddFirmwareTaskInfo(cJSON* message) {
  */
 void AddDeviceInfo(cJSON* message) {
   cJSON_AddNumberToObject(message, "firmwareTaskVersion", 1);
+  if (ScreenCastManager::IsSupportedOnCurrentDevice()) {
+    const auto cast_status = ScreenCastManager::Instance().GetStatus();
+    cJSON_AddNumberToObject(message, "castVersion", 1);
+    cJSON_AddBoolToObject(message, "castActive", cast_status.active);
+    cJSON_AddBoolToObject(message, "castViewOpen", cast_status.view_open);
+  }
   cJSON* task = cJSON_AddObjectToObject(message, "firmwareTask");
   if (task != nullptr) AddFirmwareTaskInfo(task);
   cJSON_AddNumberToObject(message, "controlVersion", 1);
@@ -488,6 +495,98 @@ esp_err_t SendServerMessage(httpd_handle_t server, int fd, cJSON* message) {
 }
 
 // 在 HTTP 服务线程接管发送任务，并重新确认连接和聊天会话仍然有效。
+void SendCastStoppedOnServer(void*) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const auto* session = FindSession(g_active_fd);
+  if (g_active_server == nullptr || !g_status.connected || session == nullptr ||
+      session->close_requested) {
+    return;
+  }
+  cJSON* message = Message("cast.stopped");
+  if (message != nullptr) {
+    const auto cast_status = ScreenCastManager::Instance().GetStatus();
+    cJSON_AddBoolToObject(message, "castViewOpen", cast_status.view_open);
+    SendServerMessage(g_active_server, session->fd, message);
+  }
+}
+
+void QueueCastStopped(void*) {
+  httpd_handle_t server = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    server = g_active_server;
+  }
+  if (server != nullptr) {
+    httpd_queue_work(server, SendCastStoppedOnServer, nullptr);
+  }
+}
+
+void SendCastReadyOnServer(void*) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const auto* session = FindSession(g_active_fd);
+  if (g_active_server == nullptr || !g_status.connected || session == nullptr ||
+      session->close_requested) {
+    return;
+  }
+  cJSON* message = Message("cast.ready");
+  if (message != nullptr) {
+    SendServerMessage(g_active_server, session->fd, message);
+  }
+}
+
+void QueueCastReady(void*) {
+  httpd_handle_t server = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    server = g_active_server;
+  }
+  if (server != nullptr) {
+    httpd_queue_work(server, SendCastReadyOnServer, nullptr);
+  }
+}
+
+struct CastTouchSendJob {
+  char action[8];
+  float x;
+  float y;
+};
+
+void SendCastTouchOnServer(void* context) {
+  std::unique_ptr<CastTouchSendJob> job(
+      static_cast<CastTouchSendJob*>(context));
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const auto* session = FindSession(g_active_fd);
+  if (g_active_server == nullptr || !g_status.connected || session == nullptr ||
+      session->close_requested) {
+    return;
+  }
+  cJSON* message = Message("cast.touch");
+  if (message != nullptr) {
+    cJSON_AddStringToObject(message, "action", job->action);
+    cJSON_AddNumberToObject(message, "x", job->x);
+    cJSON_AddNumberToObject(message, "y", job->y);
+    SendServerMessage(g_active_server, session->fd, message);
+  }
+}
+
+void QueueCastTouch(const char* action, float x, float y, void*) {
+  if (action == nullptr) return;
+  httpd_handle_t server = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    server = g_active_server;
+  }
+  if (server == nullptr) return;
+  auto* job = new (std::nothrow) CastTouchSendJob();
+  if (job == nullptr) return;
+  std::snprintf(job->action, sizeof(job->action), "%s", action);
+  job->x = x;
+  job->y = y;
+  if (httpd_queue_work(server, SendCastTouchOnServer, job) != ESP_OK) {
+    delete job;
+  }
+}
+
 void SendAgentChatOnServer(void* context) {
   std::unique_ptr<AgentChatSendJob> job(static_cast<AgentChatSendJob*>(context));
   std::lock_guard<std::mutex> lock(g_mutex);
@@ -687,7 +786,10 @@ void SocketClosed(httpd_handle_t, int fd) {
     if (auto* session = FindSession(fd)) ResetSession(*session);
   }
   VoiceBridge::Instance().OnAudioDisconnect(fd);
-  if (active_closed) VoiceBridge::Instance().OnControlDisconnect();
+  if (active_closed) {
+    VoiceBridge::Instance().OnControlDisconnect();
+    ScreenCastManager::Instance().OnControlDisconnect();
+  }
   close(fd);
 }
 
@@ -1286,6 +1388,67 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
               cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(input, "ok")));
         }
       }
+    } else if (std::strcmp(type, "cast.start") == 0 && fd == g_active_fd &&
+               g_status.connected) {
+      reply = Message("cast.started");
+      if (!ScreenCastManager::IsSupportedOnCurrentDevice()) {
+        cJSON_AddBoolToObject(reply, "ok", false);
+        cJSON_AddStringToObject(reply, "error", "unsupported");
+      } else {
+        const cJSON* rot_item =
+            cJSON_GetObjectItemCaseSensitive(input, "rotation");
+        int target_rot = 90;
+        if (cJSON_IsNumber(rot_item)) {
+          const int v = rot_item->valueint;
+          if (v == 0 || v == 90 || v == 180 || v == 270) target_rot = v;
+        }
+        const bool landscape = (target_rot == 90 || target_rot == 270);
+        const int screen_w = landscape ? 1232 : 568;
+        const int screen_h = landscape ? 568 : 1232;
+        uint16_t port = 0;
+        char token[33] = {};
+        const bool ok = ScreenCastManager::Instance().Start(
+            screen_w, screen_h, target_rot, &port, token, sizeof(token));
+        cJSON_AddBoolToObject(reply, "ok", ok);
+        if (ok) {
+          cJSON_AddNumberToObject(reply, "port", port);
+          cJSON_AddStringToObject(reply, "token", token);
+          cJSON_AddNumberToObject(reply, "screenWidth", screen_w);
+          cJSON_AddNumberToObject(reply, "screenHeight", screen_h);
+          cJSON_AddNumberToObject(reply, "rotation", target_rot);
+          cJSON_AddStringToObject(reply, "codec", "mjpeg");
+        } else {
+          cJSON_AddStringToObject(reply, "error", "start_failed");
+        }
+      }
+    } else if (std::strcmp(type, "cast.config") == 0 && fd == g_active_fd &&
+               g_status.connected) {
+      reply = Message("cast.config.ack");
+      if (!ScreenCastManager::IsSupportedOnCurrentDevice()) {
+        cJSON_AddBoolToObject(reply, "ok", false);
+      } else {
+        const cJSON* rot_item =
+            cJSON_GetObjectItemCaseSensitive(input, "rotation");
+        if (cJSON_IsNumber(rot_item)) {
+          const int v = rot_item->valueint;
+          const int target_rot =
+              (v == 0 || v == 90 || v == 180 || v == 270) ? v : 90;
+          const bool landscape = (target_rot == 90 || target_rot == 270);
+          ScreenCastManager::Instance().SetRotation(target_rot);
+          cJSON_AddNumberToObject(reply, "rotation", target_rot);
+          cJSON_AddNumberToObject(reply, "screenWidth", landscape ? 1232 : 568);
+          cJSON_AddNumberToObject(reply, "screenHeight",
+                                  landscape ? 568 : 1232);
+        }
+        cJSON_AddBoolToObject(reply, "ok", true);
+      }
+    } else if (std::strcmp(type, "cast.stop") == 0 && fd == g_active_fd &&
+               g_status.connected) {
+      ScreenCastManager::Instance().Stop(false, false);
+      reply = Message("cast.stopped");
+      cJSON_AddBoolToObject(reply, "ok", true);
+      cJSON_AddBoolToObject(reply, "castViewOpen",
+                            ScreenCastManager::Instance().GetStatus().view_open);
     } else if (std::strcmp(type, "voice.session.start") == 0 &&
                fd == g_active_fd && g_status.connected) {
       const cJSON* agent_name =
@@ -1434,6 +1597,12 @@ void ConnectionTask(void*) {
             server = nullptr;
           } else {
             VoiceBridge::Instance().SetActionSender(QueueVoiceAction);
+            ScreenCastManager::Instance().SetStoppedCallback(
+                QueueCastStopped, nullptr);
+            ScreenCastManager::Instance().SetReadyCallback(
+                QueueCastReady, nullptr);
+            ScreenCastManager::Instance().SetTouchCallback(
+                QueueCastTouch, nullptr);
             httpd_uri_t audio_endpoint = {};
             audio_endpoint.uri = "/api/v1/audio";
             audio_endpoint.method = HTTP_GET;

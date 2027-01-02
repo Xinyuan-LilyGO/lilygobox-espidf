@@ -617,6 +617,8 @@ class UiManager final {
    * @brief 更新页面指示器状态
    * @param page_index 页面索引
    */
+  void SyncCastDisplayRotation();
+  int CurrentDisplayRotationAngle() const;
   void UpdatePageIndicator(size_t page_index);
 
   /**
@@ -686,6 +688,12 @@ class UiManager final {
   int layout_width_ = 0;
   int layout_height_ = 0;
   lv_display_rotation_t layout_rotation_ = LV_DISPLAY_ROTATION_0;
+  bool app_status_bar_visible_ = true;
+  uint32_t app_status_bar_text_color_ = 0xFFFFFF;
+  bool cast_rotation_override_active_ = false;
+  int cast_saved_rotation_angle_ = 0;
+  int cast_override_rotation_angle_ = 90;
+  bool preserve_cast_on_relayout_ = false;
   bool startup_progress_animating_ = false;
   bool first_boot_welcome_pending_ = false;
   bool first_boot_welcome_closing_ = false;

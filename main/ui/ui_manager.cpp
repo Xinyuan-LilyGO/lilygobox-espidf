@@ -14,6 +14,7 @@
 #include "app/ble_provisioning.h"
 #include "app/firmware_update_manager.h"
 #include "app/network_monitor.h"
+#include "app/screen_cast_manager.h"
 #include "app/storage/input_method_storage.h"
 #include "hal/providers/keyboard_expansion_provider.h"
 #include "hal/lvgl_port.h"
@@ -843,6 +844,18 @@ IconStyle GetIconStyle(const app::AppEntry& app_entry) {
     };
   }
 
+  if (IsId(app_entry.id, "cast")) {
+    return {
+        .symbol = nullptr,
+        .image = &cast_inner_icon_68x68,
+        .shell_color = 0x6E4F49,
+        .surface_color = 0xC4A69E,
+        .pressed_shell_color = 0x573D38,
+        .image_offset_x = 0,
+        .image_offset_y = 0,
+    };
+  }
+
   if (IsId(app_entry.id, "radio")) {
     return {
         .symbol = nullptr,
@@ -1325,11 +1338,14 @@ bool UiManager::ShowPowerOffChargingScreen(
 }
 
 void UiManager::SetStatusBarTextColor(uint32_t color) {
-  status_bar_.SetTextColor(lv_color_hex(color));
+  app_status_bar_text_color_ = color;
+  status_bar_.SetTextColor(lv_color_hex(
+      lock_screen_ != nullptr ? theme::FixedColors().status_bar_text : color));
 }
 
 void UiManager::SetStatusBarVisible(bool visible) {
-  status_bar_.SetVisible(visible);
+  app_status_bar_visible_ = visible;
+  status_bar_.SetVisible(lock_screen_ != nullptr ? true : visible);
 }
 
 bool UiManager::ShowLockScreen() {
@@ -1352,6 +1368,8 @@ bool UiManager::ShowLockScreen() {
     lv_obj_clear_flag(lock_screen_, LV_OBJ_FLAG_HIDDEN);
     ::lilygo_box::ui::SetLockScreenDragOffset(lock_screen_, 0);
     lv_obj_move_to_index(lock_screen_, -1);
+    status_bar_.SetTextColor(lv_color_hex(theme::FixedColors().status_bar_text));
+    status_bar_.SetVisible(true);
     status_bar_.MoveToTop();
     NotifyLockScreenVisibilityChanged(true);
     return true;
@@ -1380,6 +1398,8 @@ bool UiManager::ShowLockScreen() {
       LV_EVENT_READY, this);
 
   ::lilygo_box::ui::SetLockScreenDragOffset(lock_screen_, 0);
+  status_bar_.SetTextColor(lv_color_hex(theme::FixedColors().status_bar_text));
+  status_bar_.SetVisible(true);
   status_bar_.MoveToTop();
   NotifyLockScreenVisibilityChanged(true);
   return true;
@@ -1396,6 +1416,9 @@ void UiManager::HideLockScreen() {
   encoder_sleep_requested_.store(false);
   encoder_lock_drag_active_ = false;
   encoder_lock_drag_ready_ = false;
+  status_bar_.SetTextColor(lv_color_hex(app_status_bar_text_color_));
+  status_bar_.SetVisible(app_status_bar_visible_);
+  status_bar_.MoveToTop();
   NotifyLockScreenVisibilityChanged(false);
   RefreshLocalFirmwarePrompt();
 }
@@ -1832,6 +1855,17 @@ void UiManager::RelayoutForScreenSize() {
   layout_height_ = new_height;
   layout_rotation_ = rotation;
   // 旋转关闭当前应用，统一返回主界面，不恢复已销毁页面的导航状态。
+  // 投屏临时横屏旋转时保留 Cast 页面并屏蔽销毁/重建通知，避免打断推流。
+  const app::AppEntry* reopen_cast_entry =
+      (preserve_cast_on_relayout_ && active_app_entry_ != nullptr &&
+       active_app_entry_->id != nullptr &&
+       std::strcmp(active_app_entry_->id, "cast") == 0)
+          ? active_app_entry_
+          : nullptr;
+  preserve_cast_on_relayout_ = false;
+  if (reopen_cast_entry != nullptr) {
+    app::ScreenCastManager::Instance().SetSuppressViewLifecycle(true);
+  }
   const bool dismissing_camera =
       active_app_entry_ != nullptr && active_app_entry_->id != nullptr &&
       std::strcmp(active_app_entry_->id, "camera") == 0;
@@ -1949,6 +1983,11 @@ void UiManager::RelayoutForScreenSize() {
     status_bar_.MoveToTop();
   }
 
+  if (reopen_cast_entry != nullptr) {
+    ShowAppView(*reopen_cast_entry);
+    app::ScreenCastManager::Instance().SetSuppressViewLifecycle(false);
+  }
+
   if (lock_screen_ != nullptr) {
     LockScreenViewOptions options = {
         .screen_width = new_width,
@@ -1978,6 +2017,8 @@ void UiManager::RelayoutForScreenSize() {
     }
     ::lilygo_box::ui::SetLockScreenDragOffset(lock_screen_, 0);
     lv_obj_move_to_index(lock_screen_, -1);
+    status_bar_.SetTextColor(lv_color_hex(theme::FixedColors().status_bar_text));
+    status_bar_.SetVisible(true);
     status_bar_.MoveToTop();
   }
 
@@ -2034,7 +2075,9 @@ lv_obj_t* UiManager::CreateLauncher(lv_obj_t* parent) {
 }
 
 bool UiManager::IsAppAvailable(const app::AppEntry& entry) const {
-  return !(IsId(entry.id, "gps") && gps_provider_ == nullptr) &&
+  return !(IsId(entry.id, "cast") &&
+             !app::ScreenCastManager::IsSupportedOnCurrentDevice()) &&
+         !(IsId(entry.id, "gps") && gps_provider_ == nullptr) &&
          !(IsId(entry.id, "nfc") && nfc_provider_ == nullptr) &&
          !(IsId(entry.id, "keyboard_expansion") &&
              keyboard_expansion_provider_ == nullptr);
@@ -2226,6 +2269,14 @@ void UiManager::RefreshSystemStatus() {
   RefreshAppConnectionPrompt();
   RefreshBleProvisioningPrompt();
   RefreshLocalFirmwarePrompt();
+  if (app::ScreenCastManager::Instance().ConsumeOpenViewRequest()) {
+    OpenAppById("cast");
+  } else if (app::ScreenCastManager::Instance().ConsumeCloseViewRequest() &&
+             active_app_entry_ != nullptr &&
+             IsId(active_app_entry_->id, "cast")) {
+    ShowLauncher();
+  }
+  SyncCastDisplayRotation();
   system_status_cache_.RefreshSystemStatus();
   if (system_status_cache_.rtc_status_valid()) {
     UpdateClockLabels(system_status_cache_.rtc_status());
@@ -3407,6 +3458,56 @@ void UiManager::ShowLauncher() {
   SetStatusBarTextColor(theme::FixedColors().status_bar_text);
   SetStatusBarVisible(true);
   status_bar_.MoveToTop();
+  SyncCastDisplayRotation();
+}
+
+int UiManager::CurrentDisplayRotationAngle() const {
+  lv_display_t* display = lv_display_get_default();
+  if (display == nullptr) return 0;
+  switch (lv_display_get_rotation(display)) {
+    case LV_DISPLAY_ROTATION_90:
+      return 90;
+    case LV_DISPLAY_ROTATION_180:
+      return 180;
+    case LV_DISPLAY_ROTATION_270:
+      return 270;
+    default:
+      return 0;
+  }
+}
+
+void UiManager::SyncCastDisplayRotation() {
+  if (lvgl_port_ == nullptr || relayouting_) return;
+  const auto cast_status = app::ScreenCastManager::Instance().GetStatus();
+  const bool on_cast_view =
+      active_app_entry_ != nullptr && IsId(active_app_entry_->id, "cast");
+
+  if (on_cast_view && cast_status.active) {
+    const int target_angle = cast_status.rotation;
+    if (!cast_rotation_override_active_) {
+      cast_saved_rotation_angle_ = CurrentDisplayRotationAngle();
+      cast_rotation_override_active_ = true;
+      cast_override_rotation_angle_ = target_angle;
+      if (cast_saved_rotation_angle_ != target_angle) {
+        preserve_cast_on_relayout_ = true;
+        lvgl_port_->SetDisplayRotation(target_angle);
+      }
+    } else if (cast_override_rotation_angle_ != target_angle) {
+      cast_override_rotation_angle_ = target_angle;
+      preserve_cast_on_relayout_ = true;
+      lvgl_port_->SetDisplayRotation(target_angle);
+    }
+    return;
+  }
+
+  if (cast_rotation_override_active_) {
+    cast_rotation_override_active_ = false;
+    const int restore_angle = cast_saved_rotation_angle_;
+    if (CurrentDisplayRotationAngle() != restore_angle) {
+      preserve_cast_on_relayout_ = on_cast_view;
+      lvgl_port_->SetDisplayRotation(restore_angle);
+    }
+  }
 }
 
 void UiManager::NotifyLockScreenVisibilityChanged(bool visible) {

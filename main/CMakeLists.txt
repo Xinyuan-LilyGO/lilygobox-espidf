@@ -66,6 +66,7 @@ idf_component_register(
         esp_audio_codec
         esp-sr
         esp_driver_gpio
+        esp_driver_jpeg
         esp_driver_uart
         esp_driver_rmt
         esp_eth

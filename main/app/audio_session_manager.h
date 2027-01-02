@@ -15,6 +15,7 @@ enum class AudioFocusOwner {
   kTonePreview,
   kMusic,
   kAiVoice,
+  kCastAudio,
   kCitLocked,
 };
 
@@ -38,6 +39,10 @@ class AudioSessionManager {
 
   AudioFocusAcquireResult AcquireAiVoice(const hal::AudioStreamConfig& config);
   void ReleaseAiVoice();
+
+  AudioFocusAcquireResult AcquireCastAudio(
+      const hal::AudioStreamConfig& config);
+  void ReleaseCastAudio();
 
   bool TryAcquireMusic();
   void ReleaseMusic();
