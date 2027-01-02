@@ -57,6 +57,8 @@ namespace {
 constexpr uint32_t kStartupWifiAutoConnectWaitMs = 15 * 1000;
 constexpr uint32_t kStartupWifiAutoConnectPollMs = 200;
 constexpr uint32_t kWifiAutoConnectIdleMs = 2 * 1000;
+constexpr uint32_t kWifiAutoConnectRetryFastMs = 5 * 1000;
+constexpr uint32_t kWifiAutoConnectRetryMediumMs = 15 * 1000;
 constexpr uint32_t kWifiAutoConnectFailureRetryMs = 30 * 1000;
 constexpr uint32_t kOtgMonitorPeriodMs = 200;
 constexpr uint32_t kOtgRestoreDelayMs = 500;
@@ -1472,6 +1474,7 @@ void Application::RunStartupWifiAutoConnectTask() {
   options.wait_timeout_ms = kStartupWifiAutoConnectWaitMs;
   options.connection_timeout_ms = kStartupWifiAutoConnectWaitMs;
   options.poll_interval_ms = kStartupWifiAutoConnectPollMs;
+  uint32_t consecutive_failures = 0;
   while (true) {
     // 先声明本轮正在访问，再检查电源操作标志，使重启方可等待本轮退出。
     wifi_auto_connect_active_.store(true);
@@ -1490,8 +1493,28 @@ void Application::RunStartupWifiAutoConnectTask() {
       LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
           "Background WiFi auto connect failed\n");
     }
-    vTaskDelay(pdMS_TO_TICKS(
-        retry_later ? kWifiAutoConnectFailureRetryMs : kWifiAutoConnectIdleMs));
+    uint32_t sleep_ms = kWifiAutoConnectIdleMs;
+    if (retry_later) {
+      ++consecutive_failures;
+      // 渐进退避（5s -> 15s -> 30s）：既避免开机瞬态抖动白等 30 秒，又兼顾无网省电。
+      if (consecutive_failures == 1) {
+        sleep_ms = kWifiAutoConnectRetryFastMs;
+      } else if (consecutive_failures == 2) {
+        sleep_ms = kWifiAutoConnectRetryMediumMs;
+      } else {
+        sleep_ms = kWifiAutoConnectFailureRetryMs;
+      }
+    } else if (result == app::WifiAutoConnectResult::kConnected ||
+               result == app::WifiAutoConnectResult::kAlreadyConnected ||
+               result == app::WifiAutoConnectResult::kDisabled ||
+               result == app::WifiAutoConnectResult::kNoSavedTarget) {
+      consecutive_failures = 0;
+    }
+    for (uint32_t elapsed = 0;
+         elapsed < sleep_ms && !power_action_in_progress_.load();
+         elapsed += 500) {
+      vTaskDelay(pdMS_TO_TICKS(std::min<uint32_t>(500, sleep_ms - elapsed)));
+    }
   }
 }
 

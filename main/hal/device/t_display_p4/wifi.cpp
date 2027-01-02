@@ -853,6 +853,8 @@ void TDisplayP4Device::RunWifiConnectTask() {
   }
 
   wifi_config_t wifi_config = {};
+  wifi_config.sta.scan_method = WIFI_FAST_SCAN;
+  wifi_config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
   const size_t ssid_length =
       std::min(std::strlen(ssid), sizeof(wifi_config.sta.ssid));
   std::memcpy(wifi_config.sta.ssid, ssid, ssid_length);

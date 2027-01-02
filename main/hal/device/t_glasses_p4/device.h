@@ -219,6 +219,8 @@ class TGlassesP4Device final : public ScreenProvider,
 
   bool StopUsbStorage() override;
 
+  void RequestStopUsbStorageIfIdle() override;
+
   bool ReadUsbStorageSnapshot(UsbStorageSnapshot* snapshot) const override;
 
   bool SetScreenBrightnessPercent(int percent) override;

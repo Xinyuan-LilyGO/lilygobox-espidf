@@ -51,6 +51,10 @@ bool IsWifiAuthenticationFailure(int reason) {
          reason == WIFI_REASON_HANDSHAKE_TIMEOUT;
 }
 
+bool IsWifiNoApFound(int reason) {
+  return reason == WIFI_REASON_NO_AP_FOUND;
+}
+
 /**
  * @brief 获取自动连接结果的日志名称
  * @param result 自动连接等待结果
@@ -230,18 +234,17 @@ WifiConnectionWaitResult WaitForWifiConnection(hal::WifiProvider* wifi,
  * @param options 自动连接控制选项
  * @return 等待完成返回 true，期间被暂停返回 false
  */
-bool WaitForWifiRetry(
-    hal::WifiProvider* wifi, const WifiAutoConnectOptions& options) {
+bool WaitForWifiRetryDelay(
+    hal::WifiProvider* wifi, uint32_t delay_total_ms, uint32_t poll_ms) {
   uint32_t elapsed_ms = 0;
-  const uint32_t poll_interval_ms =
-      std::max<uint32_t>(1, options.poll_interval_ms);
-  while (elapsed_ms < options.retry_interval_ms) {
+  const uint32_t poll_interval_ms = std::max<uint32_t>(1, poll_ms);
+  while (elapsed_ms < delay_total_ms) {
     if (IsWifiAutoConnectPaused() ||
         ReadWifiStatusOrDefault(wifi).time_test_running) {
       return false;
     }
     const uint32_t delay_ms =
-        std::min(poll_interval_ms, options.retry_interval_ms - elapsed_ms);
+        std::min(poll_interval_ms, delay_total_ms - elapsed_ms);
     vTaskDelay(pdMS_TO_TICKS(delay_ms));
     elapsed_ms += delay_ms;
   }
@@ -266,6 +269,64 @@ void LogWifiAutoConnectFailure(const WifiSavedNetwork& network,
       static_cast<unsigned long>(attempt_limit),
       WifiConnectionWaitResultName(result), status.disconnect_reason,
       status.last_error);
+}
+
+WifiConnectionWaitResult TryConnectWifiCandidate(hal::WifiProvider* wifi,
+    const WifiSavedNetwork& network, const WifiAutoConnectOptions& options,
+    uint32_t attempt_limit, uint32_t retry_interval_ms,
+    int* last_disconnect_reason) {
+  if (last_disconnect_reason != nullptr) {
+    *last_disconnect_reason = 0;
+  }
+  const uint32_t max_attempts = std::max<uint32_t>(1, attempt_limit);
+  WifiConnectionWaitResult last_result =
+      WifiConnectionWaitResult::kTransientFailure;
+  for (uint32_t attempt = 1; attempt <= max_attempts; ++attempt) {
+    if (IsWifiAutoConnectPaused()) {
+      return WifiConnectionWaitResult::kPaused;
+    }
+    hal::WifiStatus final_status;
+    WifiConnectionWaitResult wait_result =
+        WifiConnectionWaitResult::kTransientFailure;
+    if (wifi->ConnectWifi(network.ssid, network.password)) {
+      wait_result = WaitForWifiConnection(wifi, options, &final_status);
+    } else {
+      final_status = ReadWifiStatusOrDefault(wifi);
+      if (final_status.got_ip) {
+        return WifiConnectionWaitResult::kConnected;
+      }
+      if (final_status.connect_task_running) {
+        wait_result = WaitForWifiConnection(wifi, options, &final_status);
+      }
+    }
+
+    if (wait_result == WifiConnectionWaitResult::kConnected) {
+      return WifiConnectionWaitResult::kConnected;
+    }
+    if (wait_result == WifiConnectionWaitResult::kPaused ||
+        IsWifiAutoConnectPaused()) {
+      return WifiConnectionWaitResult::kPaused;
+    }
+
+    last_result = wait_result;
+    if (last_disconnect_reason != nullptr) {
+      *last_disconnect_reason = final_status.disconnect_reason;
+    }
+    LogWifiAutoConnectFailure(
+        network, attempt, max_attempts, wait_result, final_status);
+    // 目标热点不在场时立即放弃该网络，切去扫描其他已保存网络；
+    // 协处理器冷启动偶发首次瞬态 AUTH_FAIL(202)，允许补试 1 次，连续两次失败再停止。
+    if (IsWifiNoApFound(final_status.disconnect_reason) ||
+        (wait_result == WifiConnectionWaitResult::kAuthenticationFailure &&
+         attempt >= 2) ||
+        attempt == max_attempts) {
+      break;
+    }
+    if (!WaitForWifiRetryDelay(wifi, retry_interval_ms, options.poll_interval_ms)) {
+      return WifiConnectionWaitResult::kPaused;
+    }
+  }
+  return last_result;
 }
 
 }  // namespace
@@ -382,6 +443,30 @@ WifiAutoConnectResult TryStartWifiAutoConnect(
     return WifiAutoConnectResult::kNoSavedTarget;
   }
 
+  // 快速路径：优先直连最高优先级（上次连过）的已保存网络，跳过约 4.8 秒全信道扫描。
+  const WifiSavedNetwork primary_network = candidates[0].network;
+  int primary_disconnect_reason = 0;
+  const uint32_t primary_attempts =
+      std::min<uint32_t>(2, std::max<uint32_t>(1, options.attempts_per_network));
+  const WifiConnectionWaitResult primary_result = TryConnectWifiCandidate(
+      wifi, primary_network, options, primary_attempts, 800,
+      &primary_disconnect_reason);
+  if (primary_result == WifiConnectionWaitResult::kConnected) {
+    return WifiAutoConnectResult::kConnected;
+  }
+  if (primary_result == WifiConnectionWaitResult::kPaused) {
+    return WifiAutoConnectResult::kPaused;
+  }
+  if (candidate_count == 1) {
+    if (IsWifiNoApFound(primary_disconnect_reason)) {
+      return WifiAutoConnectResult::kNoVisibleTarget;
+    }
+    LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
+        "All saved WiFi auto-connect targets failed\n");
+    return WifiAutoConnectResult::kFailed;
+  }
+
+  // 多网络回退路径：首位直连失败时再做一次扫描，尝试其余可见已保存网络。
   hal::WifiScanStatus scan_status;
   const WifiScanFilterResult scan_result =
       WaitForWifiScan(wifi, options, &scan_status);
@@ -401,44 +486,21 @@ WifiAutoConnectResult TryStartWifiAutoConnect(
 
   for (size_t index = 0; index < candidate_count; ++index) {
     const WifiSavedNetwork& network = candidates[index].network;
+    if (std::strcmp(network.ssid, primary_network.ssid) == 0) {
+      // 首位网络已在本轮直连路径尝试过，避免重复耗时。
+      continue;
+    }
     if (IsWifiAutoConnectPaused()) {
       return WifiAutoConnectResult::kPaused;
     }
-    const uint32_t attempt_limit =
-        std::max<uint32_t>(1, options.attempts_per_network);
-    for (uint32_t attempt = 1; attempt <= attempt_limit; ++attempt) {
-      hal::WifiStatus final_status;
-      WifiConnectionWaitResult wait_result =
-          WifiConnectionWaitResult::kTransientFailure;
-      if (wifi->ConnectWifi(network.ssid, network.password)) {
-        wait_result = WaitForWifiConnection(wifi, options, &final_status);
-      } else {
-        final_status = ReadWifiStatusOrDefault(wifi);
-        if (final_status.got_ip) {
-          return WifiAutoConnectResult::kConnected;
-        }
-        if (final_status.connect_task_running) {
-          wait_result = WaitForWifiConnection(wifi, options, &final_status);
-        }
-      }
-
-      if (wait_result == WifiConnectionWaitResult::kConnected) {
-        return WifiAutoConnectResult::kConnected;
-      }
-      if (wait_result == WifiConnectionWaitResult::kPaused ||
-          IsWifiAutoConnectPaused()) {
-        return WifiAutoConnectResult::kPaused;
-      }
-
-      LogWifiAutoConnectFailure(
-          network, attempt, attempt_limit, wait_result, final_status);
-      if (wait_result == WifiConnectionWaitResult::kAuthenticationFailure ||
-          attempt == attempt_limit) {
-        break;
-      }
-      if (!WaitForWifiRetry(wifi, options)) {
-        return WifiAutoConnectResult::kPaused;
-      }
+    const WifiConnectionWaitResult wait_result = TryConnectWifiCandidate(
+        wifi, network, options, options.attempts_per_network,
+        options.retry_interval_ms, nullptr);
+    if (wait_result == WifiConnectionWaitResult::kConnected) {
+      return WifiAutoConnectResult::kConnected;
+    }
+    if (wait_result == WifiConnectionWaitResult::kPaused) {
+      return WifiAutoConnectResult::kPaused;
     }
   }
 

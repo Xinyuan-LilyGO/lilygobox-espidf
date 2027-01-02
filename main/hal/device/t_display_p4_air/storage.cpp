@@ -45,6 +45,10 @@ bool TDisplayP4AirDevice::StopUsbStorage() {
   return usb_storage_manager_.Stop();
 }
 
+void TDisplayP4AirDevice::RequestStopUsbStorageIfIdle() {
+  usb_storage_manager_.RequestStopIfIdle();
+}
+
 bool TDisplayP4AirDevice::ReadUsbStorageSnapshot(
     UsbStorageSnapshot* snapshot) const {
   return usb_storage_manager_.ReadSnapshot(snapshot);

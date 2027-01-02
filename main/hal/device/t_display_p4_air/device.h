@@ -697,6 +697,11 @@ class TDisplayP4AirDevice final : public ScreenProvider,
   bool StopUsbStorage() override;
 
   /**
+   * @brief 无 U 盘挂载时异步停止 USB Host MSC 监控
+   */
+  void RequestStopUsbStorageIfIdle() override;
+
+  /**
    * @brief 读取当前已经挂载的 USB 存储设备快照
    * @param snapshot 快照输出地址
    * @return 读取成功返回 true，否则返回 false
