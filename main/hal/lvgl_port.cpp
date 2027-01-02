@@ -546,6 +546,14 @@ void LvglPort::FlushCallback(
     lv_display_flush_ready(lvgl_display);
     return;
   }
+  // 若全屏投屏直刷的上一帧异步 DMA 仍在发送，短暂等待其完成再复用 rotation_buffer_。
+  if (self->direct_blit_in_progress_.load(std::memory_order_acquire)) {
+    for (int i = 0;
+         i < 25 && self->direct_blit_in_progress_.load(std::memory_order_acquire);
+         ++i) {
+      vTaskDelay(pdMS_TO_TICKS(1));
+    }
+  }
   if (self->display_flush_pause_count_.load(std::memory_order_seq_cst) > 0) {
     self->display_refresh_failed_.store(true, std::memory_order_release);
     lv_display_flush_ready(lvgl_display);
@@ -590,6 +598,11 @@ void LvglPort::FlushCallback(
 void LvglPort::FlushReadyCallback(void* context) {
   auto* self = static_cast<LvglPort*>(context);
   if (self != nullptr && self->lvgl_display_ != nullptr) {
+    if (self->direct_blit_in_progress_.exchange(
+            false, std::memory_order_acq_rel)) {
+      self->display_flush_in_progress_.store(false, std::memory_order_seq_cst);
+      return;
+    }
     const bool is_last_flush = lv_display_flush_is_last(self->lvgl_display_);
     if (is_last_flush &&
         !self->display_refresh_failed_.load(std::memory_order_acquire) &&
@@ -1048,6 +1061,106 @@ bool LvglPort::RotateFlushBuffer(lv_display_t* lvgl_display,
 
   *rotated_pixel_map = static_cast<uint8_t*>(dest);
   return true;
+}
+
+LvglPort::DirectBlitResult LvglPort::BlitDirectRgb565(const uint8_t* pixels,
+    size_t data_size, int pic_width, int pic_height, int width, int height,
+    int dst_x, int dst_y) {
+  if (screen_ == nullptr || lvgl_display_ == nullptr || pixels == nullptr ||
+      !ppa_rotation_available_ || ColorFormat() != LV_COLOR_FORMAT_RGB565) {
+    return DirectBlitResult::kUnsupported;
+  }
+  if (display_flush_pause_count_.load(std::memory_order_seq_cst) > 0 ||
+      display_flush_in_progress_.load(std::memory_order_seq_cst)) {
+    return DirectBlitResult::kBusy;
+  }
+
+  const int32_t disp_w = lv_display_get_horizontal_resolution(lvgl_display_);
+  const int32_t disp_h = lv_display_get_vertical_resolution(lvgl_display_);
+  const int32_t aligned_x = dst_x & ~1;
+  const int32_t aligned_y = dst_y & ~1;
+  const int32_t aligned_w = width & ~1;
+  const int32_t aligned_h = height & ~1;
+  if (aligned_w <= 0 || aligned_h <= 0 || aligned_x < 0 || aligned_y < 0 ||
+      aligned_x + aligned_w > disp_w || aligned_y + aligned_h > disp_h ||
+      pic_width < aligned_w || pic_height < aligned_h) {
+    return DirectBlitResult::kUnsupported;
+  }
+
+  const lv_display_rotation_t rotation = lv_display_get_rotation(lvgl_display_);
+  const int base_angle =
+      ((screen_->ScreenBaseRotationAngle() % 360) + 360) % 360;
+  const lv_display_rotation_t effective_rotation =
+      CombineDisplayRotation(rotation, base_angle);
+
+  lv_area_t logical_area = {
+      .x1 = aligned_x,
+      .y1 = aligned_y,
+      .x2 = aligned_x + aligned_w - 1,
+      .y2 = aligned_y + aligned_h - 1,
+  };
+  lv_area_t rotated_area = logical_area;
+  lv_display_rotate_area(lvgl_display_, &rotated_area);
+  if (base_angle == 180) {
+    const int32_t phys_w = screen_->ScreenWidth();
+    const int32_t phys_h = screen_->ScreenHeight();
+    const lv_area_t temp = rotated_area;
+    rotated_area.x1 = phys_w - 1 - temp.x2;
+    rotated_area.x2 = phys_w - 1 - temp.x1;
+    rotated_area.y1 = phys_h - 1 - temp.y2;
+    rotated_area.y2 = phys_h - 1 - temp.y1;
+  }
+
+  const int32_t out_w = lv_area_get_width(&rotated_area);
+  const int32_t out_h = lv_area_get_height(&rotated_area);
+  const size_t dest_size = static_cast<size_t>(out_w) * out_h * 2U;
+  void* dest = EnsureRotationBuffer(dest_size);
+  if (dest == nullptr) {
+    return DirectBlitResult::kUnsupported;
+  }
+
+  PpaSrmImageConfig input;
+  input.buffer = const_cast<uint8_t*>(pixels);
+  input.buffer_size = data_size;
+  input.pic_width = static_cast<uint32_t>(pic_width);
+  input.pic_height = static_cast<uint32_t>(pic_height);
+  input.block_width = static_cast<uint32_t>(aligned_w);
+  input.block_height = static_cast<uint32_t>(aligned_h);
+  input.color_mode = PPA_SRM_COLOR_MODE_RGB565;
+
+  PpaSrmImageConfig output;
+  output.buffer = dest;
+  output.buffer_size = rotation_buffer_size_;
+  output.pic_width = static_cast<uint32_t>(out_w);
+  output.pic_height = static_cast<uint32_t>(out_h);
+  output.color_mode = PPA_SRM_COLOR_MODE_RGB565;
+
+  PpaSrmTransformConfig transform;
+  transform.rotation_angle = ToPpaRotation(effective_rotation);
+
+  display_flush_in_progress_.store(true, std::memory_order_seq_cst);
+  if (display_flush_pause_count_.load(std::memory_order_seq_cst) > 0) {
+    display_flush_in_progress_.store(false, std::memory_order_seq_cst);
+    return DirectBlitResult::kBusy;
+  }
+  if (!ppa_rotation_.Transform(input, output, transform)) {
+    display_flush_in_progress_.store(false, std::memory_order_seq_cst);
+    return DirectBlitResult::kUnsupported;
+  }
+  if (display_flush_pause_count_.load(std::memory_order_seq_cst) > 0) {
+    display_flush_in_progress_.store(false, std::memory_order_seq_cst);
+    return DirectBlitResult::kBusy;
+  }
+
+  direct_blit_in_progress_.store(true, std::memory_order_release);
+  if (!screen_->WriteScreenPixels(rotated_area.x1, rotated_area.y1,
+          rotated_area.x2 + 1, rotated_area.y2 + 1,
+          static_cast<const uint8_t*>(dest))) {
+    direct_blit_in_progress_.store(false, std::memory_order_release);
+    display_flush_in_progress_.store(false, std::memory_order_seq_cst);
+    return DirectBlitResult::kUnsupported;
+  }
+  return DirectBlitResult::kOk;
 }
 
 void LvglPort::TaskLoop() {

@@ -21,6 +21,7 @@
 #include "base/logger.h"
 #include "esp_vfs_fat.h"
 #include "hal/providers/storage_provider.h"
+#include "hal/usb/usb_ncm_device.h"
 #include "ui/animation/transition_animation.h"
 #include "ui/input/back_navigation_controller.h"
 #include "ui/input/press_cancel.h"
@@ -34,6 +35,8 @@
 
 namespace lilygo_box::ui {
 namespace {
+
+int g_active_usb_files_views = 0;
 
 int FilesSize(int regular, int compact) {
 #if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
@@ -116,6 +119,7 @@ struct FilesViewState {
   bool storage_was_mounted = false;
   bool folder_picker_mode = false;
   bool folder_picker_closing = false;
+  bool usb_storage_tracked = false;
 };
 
 struct FileEntry {
@@ -1316,6 +1320,13 @@ void StorageMonitorTimerCallback(lv_timer_t* timer) {
   if (state == nullptr || state->storage_monitor_timer != timer) {
     return;
   }
+  if (state->config.storage != nullptr && !state->folder_picker_mode &&
+      !state->usb_storage_snapshot.monitor_running &&
+      !state->usb_storage_snapshot.start_failed &&
+      !hal::usb_ncm_device::IsAttached()) {
+    // 若打开文件管理时连着电脑，拔掉电脑线后自动补启 USB Host 以支持热插 U 盘。
+    state->config.storage->StartUsbStorage();
+  }
   RefreshUsbStorageSnapshot(state);
   if (state->config.storage == nullptr) {
     return;
@@ -2068,6 +2079,16 @@ lv_obj_t* CreateFilesViewInternal(lv_obj_t* parent, const AppViewConfig& config,
           state->root = nullptr;
           StopStorageDiscovery(state);
           StopStorageMonitor(state);
+          if (state->usb_storage_tracked && state->config.storage != nullptr) {
+            state->usb_storage_tracked = false;
+            if (g_active_usb_files_views > 0) {
+              --g_active_usb_files_views;
+            }
+            if (g_active_usb_files_views == 0) {
+              // 退出文件管理且无 U 盘挂载时异步归还 USB1 给 USB-NCM，避免后续有线投屏不可用。
+              state->config.storage->RequestStopUsbStorageIfIdle();
+            }
+          }
           delete state;
         }
       },
@@ -2107,6 +2128,8 @@ lv_obj_t* CreateFilesViewInternal(lv_obj_t* parent, const AppViewConfig& config,
   }
 
   if (config.storage != nullptr && !state->folder_picker_mode) {
+    state->usb_storage_tracked = true;
+    ++g_active_usb_files_views;
     config.storage->StartUsbStorage();
     config.storage->ReadUsbStorageSnapshot(&state->usb_storage_snapshot);
   }

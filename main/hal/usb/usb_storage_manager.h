@@ -44,6 +44,11 @@ class UsbStorageManager {
   bool Stop();
 
   /**
+   * @brief 异步请求在无已挂载 U 盘时停止 USB Host，及时归还共享 USB PHY
+   */
+  void RequestStopIfIdle();
+
+  /**
    * @brief 读取当前已经挂载的 USB 存储设备快照
    * @param snapshot 快照输出地址
    * @return 读取成功返回 true，否则返回 false

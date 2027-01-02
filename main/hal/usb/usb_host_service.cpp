@@ -12,6 +12,7 @@
 #include "esp_intr_alloc.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/usb/usb_ncm_device.h"
 #include "sdkconfig.h"
 #include "usb/usb_host.h"
 
@@ -81,6 +82,7 @@ void HostTask(void*) {
     const esp_err_t result = usb_host_device_free_all();
     if (result == ESP_OK && usb_host_uninstall() == ESP_OK) {
       installed.store(false);
+      usb_ncm_device::ResumeAfterUsbHost();
       break;
     }
   }
@@ -94,9 +96,12 @@ esp_err_t Acquire() {
     return ESP_ERR_INVALID_STATE;
   }
   if (!installed.load()) {
+    // 释放 USB-NCM 设备模式对 USB-HS PHY 的占用，再启动 USB Host。
+    usb_ncm_device::SuspendForUsbHost();
     // 先预留事件任务，避免 Host 安装后因内存不足留下无人处理的实例。
     TaskHandle_t task = nullptr;
     if (tasks::CreateInternal(HostTask, "usb_host", 4096, nullptr, 5, &task) != pdPASS) {
+      usb_ncm_device::ResumeAfterUsbHost();
       return ESP_ERR_NO_MEM;
     }
     usb_host_config_t config = {};
@@ -108,6 +113,7 @@ esp_err_t Acquire() {
     const esp_err_t result = usb_host_install(&config);
     if (result != ESP_OK) {
       xTaskNotify(task, 2, eSetValueWithOverwrite);
+      usb_ncm_device::ResumeAfterUsbHost();
       return result;
     }
     stopping.store(false);

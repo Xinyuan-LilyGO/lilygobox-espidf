@@ -11,6 +11,7 @@
 
 #include "app/audio_session_manager.h"
 #include "base/logger.h"
+#include "base/task.h"
 #include "hal/providers/audio_provider.h"
 
 #if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) && \
@@ -27,6 +28,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/usb/usb_ncm_device.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 #endif
@@ -77,8 +79,8 @@ struct CastState {
   hal::AudioProvider* audio = nullptr;
   std::atomic<bool> audio_stop_requested{false};
   std::atomic<uint32_t> audio_sample_rate{0};
-  TaskHandle_t audio_rx_task_handle = nullptr;
-  TaskHandle_t audio_task_handle = nullptr;
+  std::atomic<bool> audio_rx_task_running{false};
+  std::atomic<bool> audio_task_running{false};
   int audio_udp_fd = -1;
   uint8_t* audio_ring = nullptr;
   size_t audio_ring_read = 0;
@@ -86,7 +88,7 @@ struct CastState {
   size_t audio_ring_count = 0;
   bool audio_primed = false;
 
-  TaskHandle_t task_handle = nullptr;
+  std::atomic<bool> server_task_running{false};
   int listen_fd = -1;
   int client_fd = -1;
   char token[kTokenLength + 1] = {};
@@ -185,6 +187,20 @@ void ScreenCastManager::Initialize(AudioSessionManager* audio_session,
   std::lock_guard<std::mutex> lock(g_cast.mutex);
   g_cast.audio_session = audio_session;
   g_cast.audio = audio;
+  // 启动阶段片内 DMA 内存最充裕，预先创建常驻的硬件 JPEG 解码引擎（仅占 ~256B DMA 描述符），
+  // 避免运行后半段因片内 DMA 碎片导致 jpeg_new_decoder_engine rxlink 分配失败。
+  if (g_cast.decoder == nullptr) {
+    jpeg_decode_engine_cfg_t eng_cfg = {
+        .intr_priority = 0,
+        .timeout_ms = 200,
+    };
+    const esp_err_t err = jpeg_new_decoder_engine(&eng_cfg, &g_cast.decoder);
+    if (err != ESP_OK) {
+      g_cast.decoder = nullptr;
+      LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
+          "Pre-init hardware JPEG decoder failed: %s\n", esp_err_to_name(err));
+    }
+  }
 #else
   (void)audio_session;
   (void)audio;
@@ -265,8 +281,13 @@ bool ScreenCastManager::Start(int max_width, int max_height, int rotation,
 
   std::lock_guard<std::mutex> lock(g_cast.mutex);
   if (!EnsureDecoderLocked(kMaxJpegPayload, kMaxOutputBytes)) {
+    constexpr uint32_t kDmaInternal = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
     LogMessage(LogLevel::kError, __FILE__, __LINE__,
-        "Cast start failed: unable to allocate hardware JPEG decoder/buffers\n");
+        "Cast start failed: unable to allocate hardware JPEG decoder/buffers "
+        "(internal DMA free/largest=%zu/%zu, PSRAM free=%zu)\n",
+        heap_caps_get_free_size(kDmaInternal),
+        heap_caps_get_largest_free_block(kDmaInternal),
+        heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     return false;
   }
 
@@ -279,13 +300,15 @@ bool ScreenCastManager::Start(int max_width, int max_height, int rotation,
   std::snprintf(out_token, token_size, "%s", g_cast.token);
   if (out_port != nullptr) *out_port = g_cast.port;
 
-  // 投屏期间临时关闭 Wi-Fi Modem 休眠，将局域网 RTT 从 ~90ms 降至 ~4ms，大幅提升帧率与音频稳定性。
-  wifi_ps_type_t cur_ps = WIFI_PS_MIN_MODEM;
-  if (esp_wifi_get_ps(&cur_ps) == ESP_OK) {
-    g_cast.saved_wifi_ps = cur_ps;
-    g_cast.wifi_ps_saved = true;
+  // 仅通过 Wi-Fi 投屏时才需要临时关闭 Wi-Fi Modem 休眠；若已通过 USB-NCM 连接则不动 Wi-Fi 省电模式。
+  if (!hal::usb_ncm_device::IsAttached()) {
+    wifi_ps_type_t cur_ps = WIFI_PS_MIN_MODEM;
+    if (esp_wifi_get_ps(&cur_ps) == ESP_OK) {
+      g_cast.saved_wifi_ps = cur_ps;
+      g_cast.wifi_ps_saved = true;
+    }
+    esp_wifi_set_ps(WIFI_PS_NONE);
   }
-  esp_wifi_set_ps(WIFI_PS_NONE);
 
   g_cast.stop_requested.store(false);
   g_cast.streaming.store(false);
@@ -305,9 +328,12 @@ bool ScreenCastManager::Start(int max_width, int max_height, int rotation,
     g_cast.frame_rotated_cw = false;
   }
 
-  if (xTaskCreatePinnedToCore(&ScreenCastManager::ServerTaskEntry, "cast_rx",
-          8192, this, 6, &g_cast.task_handle, 1) != pdPASS) {
-    g_cast.task_handle = nullptr;
+  g_cast.server_task_running.store(true);
+  if (tasks::CreateDetached(&ScreenCastManager::ServerTaskEntry, "cast_rx",
+          8192, this, 6, tasks::StackRegion::kPsram) != pdPASS) {
+    LogMessage(LogLevel::kError, __FILE__, __LINE__,
+        "Cast start failed: unable to create cast_rx PSRAM task\n");
+    g_cast.server_task_running.store(false);
     g_cast.active.store(false);
     g_cast.open_view_requested.store(false);
     if (g_cast.wifi_ps_saved) {
@@ -317,10 +343,10 @@ bool ScreenCastManager::Start(int max_width, int max_height, int rotation,
     FreeDecoderLocked();
     return false;
   }
-  if (xTaskCreatePinnedToCore(&ScreenCastManager::AudioRxTaskEntry,
-          "cast_aud_rx", 4096, this, 6, &g_cast.audio_rx_task_handle, 0) !=
-      pdPASS) {
-    g_cast.audio_rx_task_handle = nullptr;
+  g_cast.audio_rx_task_running.store(true);
+  if (tasks::CreateDetached(&ScreenCastManager::AudioRxTaskEntry,
+          "cast_aud_rx", 4096, this, 6, tasks::StackRegion::kPsram) != pdPASS) {
+    g_cast.audio_rx_task_running.store(false);
   }
   LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
       "Cast server started on port %u (audio UDP %u, %dx%d)\n",
@@ -355,7 +381,6 @@ void ScreenCastManager::Stop(bool notify_remote, bool request_close_view) {
 #else
   CastStoppedCallback callback = nullptr;
   void* context = nullptr;
-  TaskHandle_t task_to_wait = nullptr;
   const bool was_active = g_cast.active.exchange(false);
   g_cast.streaming.store(false);
   g_cast.stop_requested.store(true);
@@ -369,22 +394,17 @@ void ScreenCastManager::Stop(bool notify_remote, bool request_close_view) {
     CloseSocketIfOpen(&g_cast.client_fd);
     CloseSocketIfOpen(&g_cast.listen_fd);
     CloseSocketIfOpen(&g_cast.audio_udp_fd);
-    task_to_wait = g_cast.task_handle;
     callback = g_cast.stopped_callback;
     context = g_cast.stopped_context;
   }
 
   for (int i = 0; i < 50; ++i) {
-    bool done = false;
-    {
-      std::lock_guard<std::mutex> lock(g_cast.mutex);
-      done = (g_cast.task_handle == nullptr &&
-              g_cast.audio_rx_task_handle == nullptr);
+    if (!g_cast.server_task_running.load() &&
+        !g_cast.audio_rx_task_running.load()) {
+      break;
     }
-    if (done) break;
     vTaskDelay(pdMS_TO_TICKS(10));
   }
-  (void)task_to_wait;
 
   StopAudioPlayback();
 
@@ -402,7 +422,7 @@ void ScreenCastManager::Stop(bool notify_remote, bool request_close_view) {
       esp_wifi_set_ps(g_cast.saved_wifi_ps);
       g_cast.wifi_ps_saved = false;
     }
-    if (g_cast.task_handle == nullptr) {
+    if (!g_cast.server_task_running.load()) {
       FreeDecoderLocked();
     }
     g_cast.token[0] = '\0';
@@ -524,24 +544,20 @@ void ScreenCastManager::UnlockLatestFrame() {
 
 void ScreenCastManager::ServerTaskEntry(void* arg) {
   static_cast<ScreenCastManager*>(arg)->RunServerTask();
-  vTaskDelete(nullptr);
 }
 
 void ScreenCastManager::AudioRxTaskEntry(void* arg) {
   static_cast<ScreenCastManager*>(arg)->RunAudioRxTask();
-  vTaskDelete(nullptr);
 }
 
 void ScreenCastManager::AudioTaskEntry(void* arg) {
   static_cast<ScreenCastManager*>(arg)->RunAudioTask();
-  vTaskDelete(nullptr);
 }
 
 void ScreenCastManager::RunAudioRxTask() {
   int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (fd < 0) {
-    std::lock_guard<std::mutex> lock(g_cast.mutex);
-    g_cast.audio_rx_task_handle = nullptr;
+    g_cast.audio_rx_task_running.store(false);
     return;
   }
   int reuse = 1;
@@ -557,8 +573,7 @@ void ScreenCastManager::RunAudioRxTask() {
   addr.sin_port = htons(static_cast<uint16_t>(g_cast.port + kAudioUdpPortOffset));
   if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
     close(fd);
-    std::lock_guard<std::mutex> lock(g_cast.mutex);
-    g_cast.audio_rx_task_handle = nullptr;
+    g_cast.audio_rx_task_running.store(false);
     return;
   }
   {
@@ -594,8 +609,8 @@ void ScreenCastManager::RunAudioRxTask() {
   {
     std::lock_guard<std::mutex> lock(g_cast.mutex);
     CloseSocketIfOpen(&g_cast.audio_udp_fd);
-    g_cast.audio_rx_task_handle = nullptr;
   }
+  g_cast.audio_rx_task_running.store(false);
 }
 
 void ScreenCastManager::HandleAudioPacket(uint16_t sample_rate_hz,
@@ -605,12 +620,12 @@ void ScreenCastManager::HandleAudioPacket(uint16_t sample_rate_hz,
       (sample_rate_hz >= 8000 && sample_rate_hz <= 48000) ? sample_rate_hz
                                                           : 24000;
 
-  if (g_cast.audio_task_handle != nullptr &&
+  if (g_cast.audio_task_running.load() &&
       g_cast.audio_sample_rate.load() != rate) {
     StopAudioPlayback();
   }
 
-  if (g_cast.audio_task_handle == nullptr) {
+  if (!g_cast.audio_task_running.load()) {
     AudioSessionManager* session = nullptr;
     hal::AudioProvider* audio = nullptr;
     {
@@ -647,10 +662,11 @@ void ScreenCastManager::HandleAudioPacket(uint16_t sample_rate_hz,
     }
     g_cast.audio_sample_rate.store(rate);
     g_cast.audio_stop_requested.store(false);
-    if (xTaskCreatePinnedToCore(&ScreenCastManager::AudioTaskEntry,
-            "cast_audio", 4096, this, 6, &g_cast.audio_task_handle, 0) !=
+    g_cast.audio_task_running.store(true);
+    if (tasks::CreateDetached(&ScreenCastManager::AudioTaskEntry,
+            "cast_audio", 4096, this, 6, tasks::StackRegion::kPsram) !=
         pdPASS) {
-      g_cast.audio_task_handle = nullptr;
+      g_cast.audio_task_running.store(false);
       {
         std::lock_guard<std::mutex> rlock(g_cast.audio_ring_mutex);
         g_cast.audio_ring = nullptr;
@@ -774,14 +790,14 @@ void ScreenCastManager::RunAudioTask() {
     heap_caps_free(ring_to_free);
   }
   g_cast.audio_sample_rate.store(0);
-  g_cast.audio_task_handle = nullptr;
+  g_cast.audio_task_running.store(false);
   LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
       "Cast audio playback stopped\n");
 }
 
 void ScreenCastManager::StopAudioPlayback() {
   g_cast.audio_stop_requested.store(true);
-  for (int i = 0; g_cast.audio_task_handle != nullptr && i < 30; ++i) {
+  for (int i = 0; g_cast.audio_task_running.load() && i < 30; ++i) {
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
@@ -831,6 +847,8 @@ bool ScreenCastManager::EnsureDecoderLocked(size_t input_capacity,
 }
 
 void ScreenCastManager::FreeDecoderLocked() {
+  // 仅释放 ~3.3MB 的 PSRAM 帧缓冲，保留已预分配的硬件 JPEG 解码引擎句柄（~256B DMA 描述符），
+  // 避免反复销毁重建受片内 DMA 碎片影响。
   for (int i = 0; i < 2; ++i) {
     if (g_cast.output_buffers[i] != nullptr) {
       free(g_cast.output_buffers[i]);
@@ -843,10 +861,6 @@ void ScreenCastManager::FreeDecoderLocked() {
     g_cast.input_buffer = nullptr;
   }
   g_cast.input_capacity = 0;
-  if (g_cast.decoder != nullptr) {
-    jpeg_del_decoder_engine(g_cast.decoder);
-    g_cast.decoder = nullptr;
-  }
 }
 
 bool ScreenCastManager::RecvExact(int fd, uint8_t* buffer, size_t length) {
@@ -864,9 +878,8 @@ void ScreenCastManager::RunServerTask() {
   if (listen_fd < 0) {
     LogMessage(LogLevel::kError, __FILE__, __LINE__,
         "Cast socket() failed: errno=%d\n", errno);
-    std::lock_guard<std::mutex> lock(g_cast.mutex);
-    g_cast.task_handle = nullptr;
     g_cast.active.store(false);
+    g_cast.server_task_running.store(false);
     return;
   }
   int reuse = 1;
@@ -881,9 +894,8 @@ void ScreenCastManager::RunServerTask() {
     LogMessage(LogLevel::kError, __FILE__, __LINE__,
         "Cast bind/listen failed: errno=%d\n", errno);
     close(listen_fd);
-    std::lock_guard<std::mutex> lock(g_cast.mutex);
-    g_cast.task_handle = nullptr;
     g_cast.active.store(false);
+    g_cast.server_task_running.store(false);
     return;
   }
 
@@ -930,10 +942,10 @@ void ScreenCastManager::RunServerTask() {
       esp_wifi_set_ps(g_cast.saved_wifi_ps);
       g_cast.wifi_ps_saved = false;
     }
-    g_cast.task_handle = nullptr;
     callback = g_cast.stopped_callback;
     context = g_cast.stopped_context;
   }
+  g_cast.server_task_running.store(false);
   if (unexpected && was_active && callback != nullptr) {
     callback(context);
   }

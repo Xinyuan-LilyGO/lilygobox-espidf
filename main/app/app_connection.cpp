@@ -35,6 +35,11 @@
 #include "freertos/task.h"
 #include "hal/providers/wifi_provider.h"
 #include "hal/providers/device_info_provider.h"
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+#include "hal/usb/usb_ncm_device.h"
+#endif
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 #include "mbedtls/md.h"
@@ -101,6 +106,8 @@ int g_active_fd = -1;
 httpd_handle_t g_active_server = nullptr;
 int g_pending_fd = -1;
 int64_t g_selection_until = 0;
+char g_last_active_credential_id[65] = {};
+int64_t g_last_active_until_ms = 0;
 // 仅保存本次运行的主动断开状态，不删除凭证或改变已保存的自动连接设置。
 char g_paused_apps[kAppCredentialCapacity][65] = {};
 
@@ -287,6 +294,12 @@ void CompleteAppPairing(AppSession& session) {
 void ResetSession(AppSession& session) {
   if (session.fd < 0) return;
   if (session.fd == g_active_fd) {
+    if (session.credential_id[0] != '\0') {
+      std::snprintf(g_last_active_credential_id,
+                    sizeof(g_last_active_credential_id), "%s",
+                    session.credential_id);
+      g_last_active_until_ms = NowMs() + 10000;
+    }
     g_active_fd = -1;
     g_active_server = nullptr;
     ClearAgentChat();
@@ -326,11 +339,18 @@ void SelectCandidate() {
     g_selection_until = 0;
     return;
   }
-  if (g_selection_until == 0) g_selection_until = NowMs() + kSelectionWindowMs;
-  if (NowMs() < g_selection_until) return;
+  const bool fast_resume =
+      g_last_active_credential_id[0] != '\0' &&
+      NowMs() <= g_last_active_until_ms &&
+      std::strcmp(best->credential_id, g_last_active_credential_id) == 0;
+  if (!fast_resume) {
+    if (g_selection_until == 0) g_selection_until = NowMs() + kSelectionWindowMs;
+    if (NowMs() < g_selection_until) return;
+  }
   g_active_fd = best->fd;
   best->until = NowMs() + kHeartbeatMs;
   g_selection_until = 0;
+  g_last_active_until_ms = 0;
   std::snprintf(
       g_status.client_name, sizeof(g_status.client_name), "%s", best->name);
   LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
@@ -404,12 +424,48 @@ void AddFirmwareTaskInfo(cJSON* message) {
   cJSON_AddStringToObject(message, "wirelessVersion", snapshot.wireless_target_version);
 }
 
+bool IsUsbPeerAddress(uint32_t ipv4_net_order) {
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+  return hal::usb_ncm_device::IsUsbSubnet(ipv4_net_order);
+#else
+  (void)ipv4_net_order;
+  return false;
+#endif
+}
+
+bool IsFdOnUsbSubnet(int fd) {
+  if (fd < 0) return false;
+  sockaddr_storage peer = {};
+  socklen_t len = sizeof(peer);
+  if (getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &len) != 0) {
+    return false;
+  }
+  if (peer.ss_family == AF_INET) {
+    const auto* sin = reinterpret_cast<const sockaddr_in*>(&peer);
+    return IsUsbPeerAddress(sin->sin_addr.s_addr);
+  }
+  if (peer.ss_family == AF_INET6) {
+    const auto* sin6 = reinterpret_cast<const sockaddr_in6*>(&peer);
+    const uint32_t* w = sin6->sin6_addr.un.u32_addr;
+    if (w[0] == 0 && w[1] == 0 && ntohl(w[2]) == 0x0000FFFFU) {
+      return IsUsbPeerAddress(w[3]);
+    }
+  }
+  return false;
+}
+
 /**
  * @brief 向响应写入设备信息、运行时间及更新任务快照
  * @param message 待补充的 JSON 对象
  */
-void AddDeviceInfo(cJSON* message) {
+void AddDeviceInfo(cJSON* message, int peer_fd = -1) {
   cJSON_AddNumberToObject(message, "firmwareTaskVersion", 1);
+  if (peer_fd >= 0) {
+    cJSON_AddStringToObject(message, "link",
+                            IsFdOnUsbSubnet(peer_fd) ? "usb" : "wifi");
+  }
   if (ScreenCastManager::IsSupportedOnCurrentDevice()) {
     const auto cast_status = ScreenCastManager::Instance().GetStatus();
     cJSON_AddNumberToObject(message, "castVersion", 1);
@@ -979,7 +1035,7 @@ cJSON* WaitingForPin() {
 
 cJSON* AppReadyMessage(const AppSession& session, size_t index) {
   auto* reply = Message("ready");
-  AddDeviceInfo(reply);
+  AddDeviceInfo(reply, session.fd);
   cJSON_AddNumberToObject(reply, "agentChatVersion", 1);
   AddControlState(reply);
   if (session.new_pairing && !cJSON_AddStringToObject(
@@ -1179,19 +1235,27 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
           CredentialIndex(token_id) < g_preferences.count;
       const char* id = token_valid ? token_id : StringField(input, "pairingId");
       const size_t index = CredentialIndex(id);
+      const AppSession* active_session = FindSession(g_active_fd);
+      // 同一已配对桌面端在 Wi-Fi 与 USB 之间切换链路时，允许新连接进入认证流程，
+      // 仅在通过令牌或 HMAC 加密认证后才接管旧会话，避免切换瞬间误报 busy。
+      const bool same_active_app =
+          active_session != nullptr && active_session->fd != fd &&
+          (resume || token_valid) &&
+          std::strcmp(active_session->credential_id, id) == 0;
       if (resume && std::strlen(id) != 64) {
         reply = Message("upgrade_required");
         rejected = true;
       } else if (resume && index == g_preferences.count) {
         reply = Message("authorization_revoked");
         rejected = true;
-      } else if (g_active_fd >= 0 || (!resume && !token_valid && g_pending_fd >= 0)) {
+      } else if ((g_active_fd >= 0 && !same_active_app) ||
+                 (!resume && !token_valid && g_pending_fd >= 0)) {
         reply = Message("busy");
         rejected = true;
       } else if (resume || token_valid) {
         bool duplicate = false;
         for (const auto& other : g_sessions)
-          if (other.fd >= 0 && other.fd != fd &&
+          if (other.fd >= 0 && other.fd != fd && other.fd != g_active_fd &&
               std::strcmp(other.credential_id, id) == 0)
             duplicate = true;
         if (duplicate) {
@@ -1207,9 +1271,21 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
           std::snprintf(session->name, sizeof(session->name), "%s",
               g_preferences.clients[index].client_name);
           if (token_valid) {
+            if (same_active_app) {
+              const int old_fd = g_active_fd;
+              if (auto* old_session = FindSession(old_fd)) {
+                ResetSession(*old_session);
+              }
+              httpd_sess_trigger_close(request->handle, old_fd);
+            }
             AuthenticateSavedApp(*session, g_preferences.clients[index]);
-            reply = Message("queued");
             SelectCandidate();
+            if (fd == g_active_fd) {
+              reply = AppReadyMessage(*session, index);
+              ready_reply = true;
+            } else {
+              reply = Message("queued");
+            }
           } else {
             RandomHex(session->challenge);
             char proof[65] = {};
@@ -1276,9 +1352,24 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
         reply = Message("disconnected");
         rejected = true;
       } else {
+        if (g_active_fd >= 0 && g_active_fd != fd) {
+          auto* old_session = FindSession(g_active_fd);
+          if (old_session != nullptr &&
+              std::strcmp(old_session->credential_id, session->credential_id) ==
+                  0) {
+            const int old_fd = g_active_fd;
+            ResetSession(*old_session);
+            httpd_sess_trigger_close(request->handle, old_fd);
+          }
+        }
         AuthenticateSavedApp(*session, g_preferences.clients[index]);
-        reply = Message("queued");
         SelectCandidate();
+        if (fd == g_active_fd) {
+          reply = AppReadyMessage(*session, index);
+          ready_reply = true;
+        } else {
+          reply = Message("queued");
+        }
       }
     } else if (std::strcmp(type, "poll") == 0 &&
                (fd == g_pending_fd || session->authenticated)) {
@@ -1304,12 +1395,12 @@ esp_err_t WebSocketHandler(httpd_req_t* request) {
     } else if (std::strcmp(type, "ping") == 0 && fd == g_active_fd &&
                g_status.connected) {
       reply = Message("pong");
-      AddDeviceInfo(reply);
+      AddDeviceInfo(reply, fd);
       AddControlState(reply);
     } else if (std::strcmp(type, "state.get") == 0 && fd == g_active_fd &&
                g_status.connected) {
       reply = Message("state");
-      AddDeviceInfo(reply);
+      AddDeviceInfo(reply, fd);
       AddControlState(reply);
     } else if ((std::strcmp(type, "device.control") == 0 ||
                 std::strcmp(type, "control.set") == 0 ||
@@ -1529,6 +1620,9 @@ void ReplyToDiscovery(int socket_fd) {
       cJSON_AddStringToObject(reply, "nonce", nonce);
       cJSON_AddNumberToObject(reply, "port", kWebSocketPort);
       cJSON_AddStringToObject(reply, "transport", "wss");
+      cJSON_AddStringToObject(
+          reply, "link",
+          IsUsbPeerAddress(sender.sin_addr.s_addr) ? "usb" : "wifi");
       cJSON_AddBoolToObject(reply, "paired", g_preferences.count != 0);
     }
   }
@@ -1549,15 +1643,42 @@ void ReplyToDiscovery(int socket_fd) {
 void ConnectionTask(void*) {
   httpd_handle_t server = nullptr;
   int discovery_socket = -1;
-  uint32_t network_generation = 0;
-  uint32_t network_address = 0;
+  uint32_t wifi_generation = 0;
+  uint32_t wifi_address = 0;
+  bool prev_usb_ready = false;
   int64_t last_firmware_status_ms = 0;
   while (true) {
     hal::WifiStatus wifi;
-    const bool network_ready = g_wifi->ReadWifiStatus(&wifi) && wifi.got_ip;
-    if (server != nullptr &&
-        (!network_ready || network_generation != wifi.connection_generation ||
-            network_address != wifi.ip_address)) {
+    const bool wifi_ready = g_wifi->ReadWifiStatus(&wifi) && wifi.got_ip;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+    const bool usb_ready = hal::usb_ncm_device::IsAttached();
+    const uint32_t usb_ip = hal::usb_ncm_device::IpAddress();
+#else
+    const bool usb_ready = false;
+    const uint32_t usb_ip = 0;
+#endif
+    if (prev_usb_ready && !usb_ready && server != nullptr) {
+      int stale_usb_fd = -1;
+      {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (g_active_fd >= 0 && IsFdOnUsbSubnet(g_active_fd)) {
+          stale_usb_fd = g_active_fd;
+        }
+      }
+      if (stale_usb_fd >= 0) {
+        // 拔掉 USB1 线时立即关闭僵死 USB 会话，让桌面端毫秒级回退 Wi-Fi 而不是等 15 秒心跳超时。
+        httpd_sess_trigger_close(server, stale_usb_fd);
+      }
+    }
+    prev_usb_ready = usb_ready;
+    const bool network_ready = wifi_ready || usb_ready;
+    const bool wifi_changed =
+        wifi_ready &&
+        (wifi_generation != wifi.connection_generation ||
+         wifi_address != wifi.ip_address);
+    if (server != nullptr && (!network_ready || (!usb_ready && wifi_changed))) {
       // 不持有状态锁等待 HTTP 服务停止，避免关闭回调死锁。
       httpd_ssl_stop(server);
       server = nullptr;
@@ -1567,6 +1688,10 @@ void ConnectionTask(void*) {
       for (auto& session : g_sessions) ResetSession(session);
       LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
           "Network changed; waiting to restore local service\n");
+    }
+    if (wifi_ready) {
+      wifi_generation = wifi.connection_generation;
+      wifi_address = wifi.ip_address;
     }
     if (network_ready && server == nullptr) {
       httpd_ssl_config_t tls = HTTPD_SSL_CONFIG_DEFAULT();
@@ -1710,10 +1835,14 @@ void ConnectionTask(void*) {
           httpd_ssl_stop(server);
           server = nullptr;
         } else {
-          network_generation = wifi.connection_generation;
-          network_address = wifi.ip_address;
+          if (wifi_ready) {
+            wifi_generation = wifi.connection_generation;
+            wifi_address = wifi.ip_address;
+          }
           LogMessage(LogLevel::kInfo, __FILE__, __LINE__,
-              "Local discovery and encrypted WebSocket ready\n");
+              "Local discovery and encrypted WebSocket ready (%s)\n",
+              usb_ready && wifi_ready ? "USB+Wi-Fi"
+                                      : (usb_ready ? "USB" : "Wi-Fi"));
         }
       }
     }
@@ -1726,8 +1855,12 @@ void ConnectionTask(void*) {
       std::lock_guard<std::mutex> lock(g_mutex);
       g_status.network_ready = network_ready;
       g_status.service_ready = server != nullptr && discovery_socket >= 0;
-      if (network_ready) {
-        in_addr ip = {.s_addr = wifi.ip_address};
+      const uint32_t display_ip =
+          (usb_ready && (!wifi_ready || IsFdOnUsbSubnet(g_active_fd)))
+              ? usb_ip
+              : (wifi_ready ? wifi.ip_address : usb_ip);
+      if (network_ready && display_ip != 0) {
+        in_addr ip = {.s_addr = display_ip};
         inet_ntop(AF_INET, &ip, g_status.address, sizeof(g_status.address));
       } else {
         g_status.address[0] = '\0';

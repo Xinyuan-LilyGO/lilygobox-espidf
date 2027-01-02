@@ -68,6 +68,11 @@ class StorageProvider {
   virtual bool StopUsbStorage() = 0;
 
   /**
+   * @brief 无 U 盘挂载时异步停止 USB Host 监控（有 U 盘时待全部拔出后自动停止）
+   */
+  virtual void RequestStopUsbStorageIfIdle() {}
+
+  /**
    * @brief 读取当前已经挂载的 USB 存储设备快照
    * @param snapshot 快照输出地址
    * @return 读取成功返回 true，否则返回 false

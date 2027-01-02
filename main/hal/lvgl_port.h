@@ -39,6 +39,12 @@ class LvglPort final {
     kMultiPoint,
   };
 
+  enum class DirectBlitResult : uint8_t {
+    kOk,
+    kBusy,
+    kUnsupported,
+  };
+
   LvglPort() = default;
   ~LvglPort();
 
@@ -122,6 +128,14 @@ class LvglPort final {
    * @return LVGL 显示对象指针
    */
   lv_display_t* lvgl_display() const { return lvgl_display_; }
+
+  /**
+   * @brief 全屏投屏零拷贝直刷通路：跳过 LVGL 软件拷贝，由 PPA 硬件旋转后直接刷向面板
+   * @note 仅允许在 LVGL 任务持锁期间调用，且调用方需保证无锁屏/弹窗遮挡。
+   */
+  DirectBlitResult BlitDirectRgb565(const uint8_t* pixels, size_t data_size,
+      int pic_width, int pic_height, int width, int height, int dst_x,
+      int dst_y);
 
   /**
    * @brief 设置 LVGL 输入是否屏蔽
@@ -388,6 +402,8 @@ class LvglPort final {
   std::atomic<uint32_t> display_flush_pause_count_{0};
   // 标记旋转处理或异步面板传输仍在执行，供熄屏流程等待。
   std::atomic<bool> display_flush_in_progress_{false};
+  // 标记当前面板 DMA 传输由全屏投屏直刷发起，回调时无需通知 lv_display_flush_ready。
+  std::atomic<bool> direct_blit_in_progress_{false};
   // 恢复显示后请求 LVGL 任务在自己的锁内执行一次全屏重绘。
   std::atomic<bool> display_refresh_requested_{false};
   // 每次恢复硬件刷新时递增，用于区分不同的首帧请求。

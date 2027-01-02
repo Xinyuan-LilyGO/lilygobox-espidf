@@ -39,6 +39,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hal/device_provider_factory.h"
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR) || \
+    defined(CONFIG_LILYGO_DEVICE_DRIVER_T_GLASSES_P4)
+#include "hal/usb/usb_ncm_device.h"
+#endif
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "ui/haptic_feedback.h"
@@ -838,6 +843,12 @@ bool Application::Init() {
     LogMessage(LogLevel::kWarning, __FILE__, __LINE__,
         "Initialize OTG reverse-power policy failed\n");
   }
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) && \
+    !defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2)
+  if (!otg_hardware_enabled_) {
+    hal::usb_ncm_device::Start();
+  }
+#endif
 
   const bool startup_result = StartStartupScreen();
   if (!startup_result) {
@@ -1560,6 +1571,14 @@ bool Application::UpdateOtgPowerPolicy() {
     }
     otg_hardware_enabled_ = enable_hardware;
     otg_hardware_state_known_ = true;
+#if defined(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4) && \
+    !defined(CONFIG_LILYGO_DEVICE_DRIVER_DEVICE_VERSION_V2)
+    if (enable_hardware) {
+      hal::usb_ncm_device::Stop();
+    } else {
+      hal::usb_ncm_device::Start();
+    }
+#endif
     if (enable_hardware && otg_suspended_for_external_power_) {
       otg_suspended_for_external_power_ = false;
       otg_external_power_removed_tick_ = 0;

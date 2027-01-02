@@ -30,6 +30,7 @@ if(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4)
         list(APPEND ethernet_requires iot_eth iot_usbh_ecm iot_usbh_cdc)
     else()
         list(APPEND src_dirs "hal/device/t_display_p4/v1")
+        list(APPEND usb_device_requires esp_tinyusb)
     endif()
 elseif(CONFIG_LILYGO_DEVICE_DRIVER_T_DISPLAY_P4_AIR)
     list(APPEND src_dirs
@@ -58,6 +59,7 @@ idf_component_register(
         lilygo_device_driver
     PRIV_REQUIRES
         ${ethernet_requires}
+        ${usb_device_requires}
         app_update
         bootloader_support
         bt

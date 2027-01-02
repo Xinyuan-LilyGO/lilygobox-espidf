@@ -135,3 +135,8 @@ WLAN 扫描快照和设置页状态使用 PSRAM，普通 UI 分配在内部堆�
 
 - **原生帧抓拍**：通过 `CameraProvider::GetCameraRawFrameInfo` / `CopyCameraRawFrame` 直接读取经 ISP 管线处理后的原生传感器图像（1280×720），由 `esp_new_jpeg` 在 PSRAM 编码返回，不走屏幕截屏，避免上下及边缘黑边。
 - **共用 ISP 预热丢帧**：冷启动预览时由底层统一丢弃 `camera_utils::kWarmupFrameCount = 30` 帧预热帧（本地相机软件与远程抓拍共用），待 ISP 自动白平衡/曝光收敛后再输出；抓拍等待 `sequence >= 1`（轮询间隔 `20 ms`）。
+
+## USB-NCM 有线连接与屏幕投屏
+
+- T-Display-P4 V1 支持经 `USB1` 启动免驱 USB 2.0 高速 CDC-NCM 虚拟网卡（`10.18.46.1/24`，不广播默认网关与 DNS），与 Wi-Fi 共用同一套发现与加密 WebSocket 服务，并支持 10 秒内同应用 Wi-Fi ↔ USB 快速切换。
+- 完整的投屏协议、零拷贝硬件直刷、双指反控、USB-NCM 内存约束及与文件管理 U 盘的 PHY 互斥规则见 [屏幕投屏与 USB-NCM 有线连接](screen-cast.md)。

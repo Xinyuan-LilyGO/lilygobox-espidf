@@ -69,6 +69,8 @@ struct UsbStorageManagerState {
   QueueHandle_t event_queue = nullptr;
   std::atomic<bool> start_requested{false};
   std::atomic<bool> stop_requested{false};
+  std::atomic<bool> stop_when_idle{false};
+  std::atomic<bool> shutting_down{false};
   std::atomic<bool> running{false};
   std::atomic<bool> start_failed{false};
   std::atomic<uint32_t> generation{0};
@@ -121,6 +123,22 @@ void MarkSnapshotChanged(UsbStorageManagerState* state) {
   if (state != nullptr) {
     state->generation.fetch_add(1);
   }
+}
+
+bool HasMountedUsbDevice(UsbStorageManagerState* state) {
+  if (state == nullptr || state->mutex == nullptr) {
+    return false;
+  }
+  SemaphoreLock lock(state->mutex);
+  if (!lock.locked()) {
+    return true;
+  }
+  for (const UsbStorageDeviceEntry& device : state->devices) {
+    if (device.device_handle != nullptr) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void ReleaseUsbDevice(UsbStorageManagerState* state, int slot) {
@@ -351,12 +369,16 @@ void UsbStorageTaskEntry(void* context) {
               pdMS_TO_TICKS(kUsbEventPollMs)) == pdTRUE) {
         HandleUsbStorageEvent(state, event);
       }
+      if (state->stop_when_idle.load() && !HasMountedUsbDevice(state)) {
+        break;
+      }
     }
   } else {
     state->start_failed.store(true);
     MarkSnapshotChanged(state);
   }
 
+  state->shutting_down.store(true);
   state->running.store(false);
   FinishUsbHost(state, msc_installed, host_installed);
   if (state->host_stopped_callback) {
@@ -364,6 +386,7 @@ void UsbStorageTaskEntry(void* context) {
   }
   MarkSnapshotChanged(state);
   state->start_requested.store(false);
+  state->shutting_down.store(false);
   vTaskDelete(nullptr);
 }
 
@@ -392,8 +415,21 @@ UsbStorageManager::~UsbStorageManager() {
 }
 
 bool UsbStorageManager::Start() {
-  if (state_->running.load() || state_->start_requested.load()) {
-    return true;
+  state_->stop_when_idle.store(false);
+  if (state_->start_requested.load()) {
+    if (!state_->stop_requested.load() && !state_->shutting_down.load()) {
+      return true;
+    }
+    for (int elapsed_ms = 0; elapsed_ms < kUsbStopTimeoutMs;
+         elapsed_ms += kUsbStopPollMs) {
+      if (!state_->start_requested.load()) {
+        break;
+      }
+      vTaskDelay(pdMS_TO_TICKS(kUsbStopPollMs));
+    }
+    if (state_->start_requested.load()) {
+      return false;
+    }
   }
   if (state_->mutex == nullptr || state_->event_queue == nullptr) {
     state_->start_failed.store(true);
@@ -402,6 +438,8 @@ bool UsbStorageManager::Start() {
 
   xQueueReset(state_->event_queue);
   state_->stop_requested.store(false);
+  state_->stop_when_idle.store(false);
+  state_->shutting_down.store(false);
   state_->start_failed.store(false);
   state_->start_requested.store(true);
   const BaseType_t result =
@@ -414,6 +452,13 @@ bool UsbStorageManager::Start() {
     return false;
   }
   return true;
+}
+
+void UsbStorageManager::RequestStopIfIdle() {
+  if (!state_->start_requested.load()) {
+    return;
+  }
+  state_->stop_when_idle.store(true);
 }
 
 bool UsbStorageManager::Stop() {
